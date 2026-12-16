@@ -66,3 +66,27 @@ jobs:
           bin=smoke/bin
           [ -d "$bin" ] || bin=smoke/Scripts
           "$bin"/python -I -c "import adbwire; assert 'site-packages' in adbwire.__file__"
+          cat > "$RUNNER_TEMP/check_installed.py" <<'PY'
+          import importlib
+          import importlib.metadata
+          import importlib.resources
+
+          modules = (
+              "adbwire",
+              "adbwire._json",
+              "adbwire.adb",
+              "adbwire.errors",
+              "adbwire.failure",
+              "adbwire.packagename",
+              "adbwire.pin",
+              "adbwire.select",
+              "adbwire.state",
+          )
+          for name in modules:
+              importlib.import_module(name)
+          assert importlib.resources.files("adbwire").joinpath("py.typed").is_file()
+          dist = importlib.metadata.distribution("adbwire")
+          assert not dist.requires, dist.requires
+          assert not dist.entry_points, list(dist.entry_points)
+          PY
+          "$bin"/python -I "$RUNNER_TEMP/check_installed.py"

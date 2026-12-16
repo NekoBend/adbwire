@@ -12,13 +12,17 @@ from __future__ import annotations
 
 import ast
 import importlib
+import inspect
 import sys
+import typing
 from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
 
 import adbwire
+from adbwire.pin import _PinMixin
+from adbwire.state import _DeviceState
 
 SOURCE_DIR = Path(adbwire.__file__).parent
 SRC_DIR = SOURCE_DIR.parent
@@ -176,3 +180,170 @@ def test_adbwire_modules_import_without_the_tools(
         and m.split(".")[0] not in sys.stdlib_module_names
     }
     assert new == set()
+
+
+# What the pin mixin may give a device: the read-device API of the tools built
+# on adbwire, of which adbwire supplies the pin part. Kept as literal data.
+READ_DEVICE_METHODS = frozenset(
+    {
+        "api_level",
+        "can_repin",
+        "check_pin",
+        "diagnose_tap_window",
+        "display_for_image",
+        "dump",
+        "focused_window",
+        "foreground",
+        "home_package",
+        "identity",
+        "info",
+        "is_emulator",
+        "keyboard_shown",
+        "launcher_activity",
+        "package_uid",
+        "pin_epoch",
+        "pin_transport",
+        "pin_watch",
+        "pinned_identity",
+        "reconnects",
+        "repins",
+        "screenshot",
+        "serial",
+        "set_pin_watch",
+        "transport_id",
+        "window_at",
+    }
+)
+# The methods that send input or change the device. No class of adbwire may
+# declare them, and a device gets none of them from the pin mixin.
+SEND_NAMES = frozenset(
+    {
+        "tap",
+        "_wheel_scroll",
+        "_wheel_supported",
+        "swipe",
+        "scroll",
+        "scroll_display",
+        "key",
+        "type_text",
+        "paste_text",
+        "_type_piece",
+        "launch",
+        "_launch",
+        "_launch_component",
+        "_start_component",
+        "_start_component_after_stop",
+        "_check_no_failure",
+        "_launch_steps",
+        "_start",
+        "stop_app",
+        "_force_stop",
+    }
+)
+SEND_METHODS = frozenset(
+    {
+        "key",
+        "launch",
+        "paste_text",
+        "scroll",
+        "scroll_display",
+        "stop_app",
+        "swipe",
+        "tap",
+        "type_text",
+        "vibrate",
+    }
+)
+
+
+def stored_in(cls: type, name: str) -> object:
+    """Return the attribute `name` as stored in the class that defines it."""
+    return next(vars(c)[name] for c in cls.__mro__ if name in vars(c))
+
+
+def is_method_or_property(value: object) -> bool:
+    return inspect.isfunction(value) or isinstance(value, property)
+
+
+def module_assigns(path: Path) -> set[str]:
+    """Names assigned at module level in the file."""
+    names: set[str] = set()
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign):
+            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+    return names
+
+
+def module_defs(path: Path) -> set[str]:
+    """Functions and classes defined at module level in the file."""
+    return {
+        n.name
+        for n in ast.parse(path.read_text(encoding="utf-8")).body
+        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+    }
+
+
+def class_declared(path: Path, class_name: str) -> set[str]:
+    """Method names declared anywhere in the class body, TYPE_CHECKING included."""
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.ClassDef) and node.name == class_name:
+            return {
+                n.name
+                for n in ast.walk(node)
+                if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
+            }
+    raise AssertionError(f"{class_name} not found in {path}")
+
+
+def test_the_pin_mixin_gives_a_device_only_read_device_names() -> None:
+    public = {name for name in dir(_PinMixin) if not name.startswith("_")}
+    assert public
+    assert public <= READ_DEVICE_METHODS, sorted(public - READ_DEVICE_METHODS)
+    for name in public:
+        owner = next(cls for cls in _PinMixin.__mro__ if name in vars(cls))
+        assert owner in {_PinMixin, _DeviceState}, name
+        assert is_method_or_property(vars(owner)[name]), name
+    for name in SEND_METHODS | SEND_NAMES:
+        assert not hasattr(_PinMixin, name), name
+
+
+def test_public_device_annotations_resolve_at_run_time() -> None:
+    # The classes keep no run-time annotation (the names they use only for
+    # the type checker are not importable at run time).
+    assert typing.get_type_hints(_PinMixin) == {}
+    assert typing.get_type_hints(_DeviceState) == {}
+    for name in sorted(name for name in dir(_PinMixin) if not name.startswith("_")):
+        value = stored_in(_PinMixin, name)
+        function = value.fget if isinstance(value, property) else value
+        typing.get_type_hints(function)
+
+
+def test_script_start_is_assigned_in_pin_only() -> None:
+    assert "_SCRIPT_START" in module_assigns(SOURCE_DIR / "pin.py")
+    for path in sources():
+        if path.name != "pin.py":
+            assert "_SCRIPT_START" not in module_assigns(path), path.name
+
+
+def test_package_rule_is_defined_in_packagename_only() -> None:
+    home = SOURCE_DIR / "packagename.py"
+    assert "check_package" in module_defs(home)
+    assert {"PACKAGE_PATTERN", "MAX_PACKAGE_LENGTH"} <= module_assigns(home)
+    for path in sources():
+        if path != home:
+            assert "check_package" not in module_defs(path), path.name
+            assert not {"PACKAGE_PATTERN", "MAX_PACKAGE_LENGTH"} & module_assigns(
+                path
+            ), path.name
+
+
+def test_the_device_state_declares_no_send_method() -> None:
+    # Also under TYPE_CHECKING: a declaration there is what the type checker
+    # offers a device of a tool built on adbwire.
+    assert len(SEND_NAMES) == 20
+    declared = class_declared(SOURCE_DIR / "state.py", "_DeviceState")
+    assert not SEND_NAMES & declared, sorted(SEND_NAMES & declared)
+    pin_declared = class_declared(SOURCE_DIR / "pin.py", "_PinMixin")
+    assert not SEND_NAMES & pin_declared, sorted(SEND_NAMES & pin_declared)

@@ -7,6 +7,7 @@ line: adbwire knows neither the numbers nor the schema of an error object.
 
 from __future__ import annotations
 
+import importlib
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -44,6 +45,34 @@ TABLE = [
 ]
 
 
+# Every module of adbwire. The error classes of any of them count.
+MODULES = (
+    "adbwire",
+    "adbwire._json",
+    "adbwire.adb",
+    "adbwire.errors",
+    "adbwire.failure",
+    "adbwire.packagename",
+    "adbwire.pin",
+    "adbwire.select",
+    "adbwire.state",
+)
+
+
+def error_classes() -> set[type[AdbwireError]]:
+    """Return AdbwireError and every subclass of it, wherever it is defined."""
+    for name in MODULES:
+        importlib.import_module(name)
+    found: set[type[AdbwireError]] = set()
+    pending: list[type[AdbwireError]] = [AdbwireError]
+    while pending:
+        cls = pending.pop()
+        if cls not in found:
+            found.add(cls)
+            pending.extend(cls.__subclasses__())
+    return found
+
+
 @pytest.mark.parametrize(("cls", "code"), TABLE)
 def test_the_code_of_each_class(cls: type[AdbwireError], code: str) -> None:
     assert cls.code == code
@@ -54,12 +83,12 @@ def test_the_code_of_each_class(cls: type[AdbwireError], code: str) -> None:
 
 
 def test_every_class_is_in_the_table_and_exported() -> None:
-    classes = {
-        obj
-        for obj in vars(adbwire.errors).values()
-        if isinstance(obj, type) and issubclass(obj, AdbwireError)
-    }
-    assert classes == {row[0] for row in TABLE}
+    classes = error_classes()
+    assert classes == {row[0] for row in TABLE}, sorted(
+        f"{cls.__module__}.{cls.__name__}" for cls in classes ^ {r[0] for r in TABLE}
+    )
+    # Each of them is defined in adbwire.errors and exported from there.
+    assert {cls.__module__ for cls in classes} == {"adbwire.errors"}
     # `AdbVariableError` is a `ValueError`: a wrong setting, with no code.
     names = {"AdbVariableError", *(cls.__name__ for cls in classes)}
     assert sorted(adbwire.errors.__all__) == sorted(names)

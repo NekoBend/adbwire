@@ -256,6 +256,50 @@ SEND_METHODS = frozenset(
 )
 
 
+# Helper names that the tools built on adbwire define in their own classes
+# for the paste route (setting the clipboard, and checking the field before
+# pasting). A device class puts the pin mixin ahead of those classes, so a
+# helper of the same name in the pin mixin or in the device state would
+# replace the tool's own and break its calls. Kept as literal data.
+DOWNSTREAM_HELPER_NAMES = frozenset(
+    {
+        "_time",
+        "_dispatch",
+        "_helper_jar",
+        "_start_helper",
+        "_set_clip",
+        "_clear_clip",
+        "_prove_boot",
+        "_stream_failed",
+        "_send_stream",
+        "_helper_said",
+        "_left_behind",
+        "_release",
+        "_remove_helper",
+        "_cleanup_command",
+        "_cleanup_shell",
+        "paste_text",
+        "_route",
+        "_guard",
+        "_read_field",
+        "_read_elements",
+        "_focused",
+        "_paste_steps",
+        "_recheck",
+        "_press_paste",
+        "_epoch_unmoved",
+        "_epoch_moved",
+        "_stale_screen",
+        "_late_key",
+        "_scrub_pin",
+        "_sanitised",
+        "_interrupted_report",
+        "_verify",
+        "_not_verified",
+    }
+)
+
+
 def stored_in(cls: type, name: str) -> object:
     """Return the attribute `name` as stored in the class that defines it."""
     return next(vars(c)[name] for c in cls.__mro__ if name in vars(c))
@@ -303,10 +347,37 @@ def test_the_pin_mixin_gives_a_device_only_read_device_names() -> None:
     assert public <= READ_DEVICE_METHODS, sorted(public - READ_DEVICE_METHODS)
     for name in public:
         owner = next(cls for cls in _PinMixin.__mro__ if name in vars(cls))
-        assert owner in {_PinMixin, _DeviceState}, name
+        assert owner is _PinMixin, name
         assert is_method_or_property(vars(owner)[name]), name
     for name in SEND_METHODS | SEND_NAMES:
         assert not hasattr(_PinMixin, name), name
+
+
+def test_no_class_of_adbwire_defines_a_helper_name_of_the_tools() -> None:
+    assert len(DOWNSTREAM_HELPER_NAMES) == 33
+    for cls in (_PinMixin, _DeviceState):
+        defined = DOWNSTREAM_HELPER_NAMES & set(vars(cls))
+        assert not defined, (cls.__name__, sorted(defined))
+        declared = DOWNSTREAM_HELPER_NAMES & set(inspect.get_annotations(cls))
+        assert not declared, (cls.__name__, sorted(declared))
+    for path, name in (("pin.py", "_PinMixin"), ("state.py", "_DeviceState")):
+        declared = class_declared(SOURCE_DIR / path, name)
+        assert not DOWNSTREAM_HELPER_NAMES & declared, sorted(
+            DOWNSTREAM_HELPER_NAMES & declared
+        )
+
+
+def functions_of(cls: type) -> list[tuple[str, object]]:
+    """Return `__init__` and each public method and property function of `cls`."""
+    found: list[tuple[str, object]] = []
+    for attr in sorted(dir(cls)):
+        if attr.startswith("_") and attr != "__init__":
+            continue
+        member = inspect.getattr_static(cls, attr)
+        function = member.fget if isinstance(member, property) else member
+        if inspect.isfunction(function):
+            found.append((attr, function))
+    return found
 
 
 def test_public_device_annotations_resolve_at_run_time() -> None:
@@ -318,6 +389,63 @@ def test_public_device_annotations_resolve_at_run_time() -> None:
         value = stored_in(_PinMixin, name)
         function = value.fget if isinstance(value, property) else value
         typing.get_type_hints(function)
+    # The constructor of the device state, and of the pin mixin if it has one.
+    assert "__init__" in vars(_DeviceState)
+    typing.get_type_hints(_DeviceState.__init__)
+    for _attr, function in functions_of(_PinMixin):
+        typing.get_type_hints(function)
+
+
+def public_objects() -> list[tuple[str, object]]:
+    """The functions and classes of adbwire that other packages re-export."""
+    from adbwire import adb, errors, select
+
+    found: list[tuple[str, object]] = [
+        ("adbwire.adb.DeviceInfo", adb.DeviceInfo),
+        ("adbwire.adb.AdbClient", adb.AdbClient),
+        ("adbwire.select.select_device", select.select_device),
+        ("adbwire.select.devices", select.devices),
+        ("adbwire.select.device_details", select.device_details),
+        ("adbwire.select.DeviceDetails", select.DeviceDetails),
+        ("adbwire.select.DeviceIdentity", select.DeviceIdentity),
+    ]
+    found += [
+        (f"adbwire.errors.{name}", getattr(errors, name)) for name in errors.__all__
+    ]
+    expanded: list[tuple[str, object]] = []
+    for name, value in found:
+        expanded.append((name, value))
+        if inspect.isclass(value):
+            # The request methods of AdbClient (`shell`, `push`, `open_exec`)
+            # take a private `_before_send` hook, annotated with a name that
+            # exists only for the type checker, so only its constructor is
+            # resolved here.
+            expanded += [
+                (f"{name}.{attr}", function)
+                for attr, function in functions_of(value)
+                if value is not adb.AdbClient or attr == "__init__"
+            ]
+    return expanded
+
+
+def test_the_annotations_of_the_exported_objects_resolve() -> None:
+    objects = public_objects()
+    names = {name for name, _ in objects}
+    assert {
+        "adbwire.select.select_device",
+        "adbwire.select.devices",
+        "adbwire.select.device_details",
+        "adbwire.adb.DeviceInfo",
+        "adbwire.adb.AdbClient",
+        "adbwire.adb.AdbClient.__init__",
+        "adbwire.errors.AdbwireError.__init__",
+        "adbwire.errors.AdbVariableError",
+    } <= names
+    for name, value in objects:
+        try:
+            typing.get_type_hints(value)
+        except Exception as error:
+            raise AssertionError(f"{name}: {error!r}") from error
 
 
 def test_script_start_is_assigned_in_pin_only() -> None:

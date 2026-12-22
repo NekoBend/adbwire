@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import math
 from fractions import Fraction
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 import pytest
@@ -63,6 +64,10 @@ def push(client: AdbClient, data=b"a", **wrong) -> None:
     client.push(SERIAL, PATH, data, **wrong)
 
 
+def push_to(client: AdbClient, path) -> None:
+    client.push(SERIAL, path, b"a")
+
+
 WRONG_TIMES: dict[str, tuple[object, type[Exception]]] = {
     "negative": (-1, ValueError),
     "nan": (math.nan, ValueError),
@@ -99,7 +104,11 @@ WRONG: dict[str, tuple[Request, type[Exception]]] = {
     "push-serial-too-long": (lambda c: c.push(TOO_LONG, PATH, b"a"), ValueError),
     "push-data-text": (lambda c: push(c, "abc"), TypeError),
     "push-data-none": (lambda c: push(c, None), TypeError),
-    "push-mtime-text": (lambda c: push(c, mtime="1"), TypeError),
+    "push-data-empty-text": (lambda c: push(c, ""), TypeError),
+    "push-data-empty-list": (lambda c: push(c, []), TypeError),
+    "push-data-list": (lambda c: push(c, [1]), TypeError),
+    "push-path-not-str": (lambda c: push_to(c, PurePosixPath(PATH)), TypeError),
+    "push-data-dict": (lambda c: push(c, {0: b"a"}), TypeError),
     "push-mtime-float": (lambda c: push(c, mtime=1.5), TypeError),
     "push-mode-text": (lambda c: push(c, mode="1"), ValueError),
 }
@@ -280,3 +289,31 @@ def test_a_number_by_index_alone_is_for_reading_only(
         shell(client_for(server, _IndexOnly()))
     assert (connections, server.requests) == ([], [])
     assert shell(client_for(server), _IndexOnly()) == b"ok\n"
+
+
+@pytest.mark.parametrize(
+    ("port", "error"),
+    [
+        (0, ValueError),
+        (65536, ValueError),
+        (-1, ValueError),
+        ("5037", TypeError),
+        (5037.0, TypeError),
+        (True, TypeError),
+        (None, TypeError),
+    ],
+)
+def test_a_server_address_needs_a_port_from_1_to_65535(port, error) -> None:
+    with pytest.raises(error):
+        ServerAddress("127.0.0.1", port)
+
+
+@pytest.mark.parametrize("host", [5, None, b"127.0.0.1"])
+def test_a_server_address_needs_a_text_host(host) -> None:
+    with pytest.raises(TypeError):
+        ServerAddress(host, 5037)
+
+
+@pytest.mark.parametrize("port", [1, 5037, 65535])
+def test_a_server_address_takes_every_usable_port(port) -> None:
+    assert ServerAddress("127.0.0.1", port).port == port

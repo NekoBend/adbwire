@@ -159,6 +159,15 @@ class ServerAddress:
     is_default: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.host, str):
+            msg = f"host must be a str, not {type(self.host).__name__}"
+            raise TypeError(msg)
+        if isinstance(self.port, bool) or not isinstance(self.port, int):
+            msg = f"port must be an int, not {type(self.port).__name__}"
+            raise TypeError(msg)
+        if not 1 <= self.port <= 65535:
+            msg = f"invalid port {self.port} (expected 1-65535)"
+            raise ValueError(msg)
         # Normalizes "localhost"; the field is frozen, so set it directly.
         object.__setattr__(self, "host", _literal_host(self.host, "adb server address"))
 
@@ -1047,7 +1056,7 @@ class AdbClient:
         self,
         serial: str,
         remote_path: str,
-        data: bytes,
+        data: bytes | bytearray | memoryview,
         *,
         mode: int = 0o100600,
         mtime: int = 0,
@@ -1067,6 +1076,16 @@ class AdbClient:
                 device's), or the protocol broke.
         """
         request = "sync:"
+        if not isinstance(remote_path, str):
+            msg = f"remote_path must be a str, not {type(remote_path).__name__}"
+            raise TypeError(msg)
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            # Checked here, not by the frames: empty text would send an empty file.
+            msg = f"data must be bytes, not {type(data).__name__}"
+            raise TypeError(msg)
+        if isinstance(data, memoryview):
+            # Count bytes, not items of another size.
+            data = data.tobytes()
         if (
             not remote_path.startswith("/")
             or any(char in remote_path for char in ",\n\0")

@@ -263,3 +263,15 @@ def test_a_long_line_that_arrives_whole_with_its_line_feed_is_refused(server):
         pytest.raises(AdbError, match="line over"),
     ):
         stream.read_line()
+
+
+@pytest.mark.parametrize("kind", [bytearray, memoryview])
+def test_push_takes_bytes_of_another_kind(server, kind):
+    client_for(server).push(SERIAL, PATH, kind(b"abc"))
+    assert [(p.data, p.chunks) for p in server.pushes] == [(b"abc", (3,))]
+
+
+def test_push_counts_the_bytes_of_a_view_with_wider_items(server):
+    data = bytes(range(8))
+    client_for(server).push(SERIAL, PATH, memoryview(data).cast("I"))
+    assert [(p.data, p.chunks) for p in server.pushes] == [(data, (8,))]

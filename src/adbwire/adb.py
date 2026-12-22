@@ -171,9 +171,10 @@ class ServerAddress:
         if not 1 <= port <= 65535:
             msg = f"invalid port {port} (expected 1-65535)"
             raise ValueError(msg)
-        object.__setattr__(self, "port", port)
-        # Normalizes "localhost"; the field is frozen, so set it directly.
-        object.__setattr__(self, "host", _literal_host(self.host, "adb server address"))
+        # Normalizes "localhost"; the fields are frozen, so set them directly.
+        host = _literal_host(self.host, "adb server address")
+        for name, value in (("host", host), ("port", port)):
+            object.__setattr__(self, name, value)
 
     def __str__(self) -> str:
         host = f"[{self.host}]" if ":" in self.host else self.host

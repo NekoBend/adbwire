@@ -403,6 +403,8 @@ def public_objects() -> list[tuple[str, object]]:
     found: list[tuple[str, object]] = [
         ("adbwire.adb.DeviceInfo", adb.DeviceInfo),
         ("adbwire.adb.AdbClient", adb.AdbClient),
+        ("adbwire.adb.find_adb", adb.find_adb),
+        ("adbwire.adb.resolve_server_address", adb.resolve_server_address),
         ("adbwire.select.select_device", select.select_device),
         ("adbwire.select.devices", select.devices),
         ("adbwire.select.device_details", select.device_details),
@@ -416,14 +418,8 @@ def public_objects() -> list[tuple[str, object]]:
     for name, value in found:
         expanded.append((name, value))
         if inspect.isclass(value):
-            # The request methods of AdbClient (`shell`, `push`, `open_exec`)
-            # take a private `_before_send` hook, annotated with a name that
-            # exists only for the type checker, so only its constructor is
-            # resolved here.
             expanded += [
-                (f"{name}.{attr}", function)
-                for attr, function in functions_of(value)
-                if value is not adb.AdbClient or attr == "__init__"
+                (f"{name}.{attr}", function) for attr, function in functions_of(value)
             ]
     return expanded
 
@@ -438,6 +434,11 @@ def test_the_annotations_of_the_exported_objects_resolve() -> None:
         "adbwire.adb.DeviceInfo",
         "adbwire.adb.AdbClient",
         "adbwire.adb.AdbClient.__init__",
+        "adbwire.adb.AdbClient.shell",
+        "adbwire.adb.AdbClient.push",
+        "adbwire.adb.AdbClient.open_exec",
+        "adbwire.adb.find_adb",
+        "adbwire.adb.resolve_server_address",
         "adbwire.errors.AdbwireError.__init__",
         "adbwire.errors.AdbVariableError",
     } <= names
@@ -448,11 +449,14 @@ def test_the_annotations_of_the_exported_objects_resolve() -> None:
             raise AssertionError(f"{name}: {error!r}") from error
 
 
-def test_script_start_is_assigned_in_pin_only() -> None:
-    assert "_SCRIPT_START" in module_assigns(SOURCE_DIR / "pin.py")
+def test_the_fixed_floor_is_defined_in_pin_only_and_no_tool_script() -> None:
+    # The start of a tool's own script (stateset's vibrate script) belongs to
+    # that tool, which declares it in its own `_CHANGING_PREFIXES`.
+    assert "_FIXED_FLOOR" in module_assigns(SOURCE_DIR / "pin.py")
     for path in sources():
+        assert "_SCRIPT_START" not in module_assigns(path), path.name
         if path.name != "pin.py":
-            assert "_SCRIPT_START" not in module_assigns(path), path.name
+            assert "_FIXED_FLOOR" not in module_assigns(path), path.name
 
 
 def test_package_rule_is_defined_in_packagename_only() -> None:

@@ -68,6 +68,21 @@ def push_to(client: AdbClient, path) -> None:
     client.push(SERIAL, path, b"a")
 
 
+class _ClaimsBytes:
+    """Empty, and says it is bytes."""
+
+    __class__ = bytes  # type: ignore[assignment]
+
+    def __len__(self) -> int:
+        return 0
+
+
+class _ClaimsStr:
+    """Says it is a str."""
+
+    __class__ = str  # type: ignore[assignment]
+
+
 WRONG_TIMES: dict[str, tuple[object, type[Exception]]] = {
     "negative": (-1, ValueError),
     "nan": (math.nan, ValueError),
@@ -109,6 +124,9 @@ WRONG: dict[str, tuple[Request, type[Exception]]] = {
     "push-data-list": (lambda c: push(c, [1]), TypeError),
     "push-path-not-str": (lambda c: push_to(c, PurePosixPath(PATH)), TypeError),
     "push-data-dict": (lambda c: push(c, {0: b"a"}), TypeError),
+    "push-data-claims-bytes": (lambda c: push(c, _ClaimsBytes()), TypeError),
+    "push-path-claims-str": (lambda c: push_to(c, _ClaimsStr()), TypeError),
+    "push-mtime-text": (lambda c: push(c, mtime="1"), TypeError),
     "push-mtime-float": (lambda c: push(c, mtime=1.5), TypeError),
     "push-mode-text": (lambda c: push(c, mode="1"), ValueError),
 }
@@ -317,3 +335,31 @@ def test_a_server_address_needs_a_text_host(host) -> None:
 @pytest.mark.parametrize("port", [1, 5037, 65535])
 def test_a_server_address_takes_every_usable_port(port) -> None:
     assert ServerAddress("127.0.0.1", port).port == port
+
+
+def test_a_port_is_checked_by_its_value_not_by_how_it_compares() -> None:
+    with pytest.raises(ValueError, match="70000"):
+        ServerAddress("127.0.0.1", _Claims(70000))
+    address = ServerAddress("127.0.0.1", _Refuses(5037))
+    assert type(address.port) is int
+    assert address == ServerAddress("127.0.0.1", 5037)
+
+
+def test_a_host_that_claims_to_be_a_str_is_refused() -> None:
+    with pytest.raises(TypeError):
+        ServerAddress(_ClaimsStr(), 5037)  # ty: ignore[invalid-argument-type]
+
+
+class _Refuses(int):
+    """A number that says it is neither as large nor as small as asked."""
+
+    def __ge__(self, _other: object) -> bool:
+        return False
+
+    def __le__(self, _other: object) -> bool:
+        return False
+
+    def __eq__(self, _other: object) -> bool:
+        return True
+
+    __hash__ = int.__hash__

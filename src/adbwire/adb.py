@@ -159,15 +159,19 @@ class ServerAddress:
     is_default: bool = False
 
     def __post_init__(self) -> None:
-        if not isinstance(self.host, str):
-            msg = f"host must be a str, not {type(self.host).__name__}"
+        # type() and not isinstance(): an object may claim another class.
+        if not issubclass(type(self.host), str):
+            msg = f"host must be a string, not {type(self.host).__name__}"
             raise TypeError(msg)
-        if isinstance(self.port, bool) or not isinstance(self.port, int):
+        if issubclass(type(self.port), bool) or not issubclass(type(self.port), int):
             msg = f"port must be an int, not {type(self.port).__name__}"
             raise TypeError(msg)
-        if not 1 <= self.port <= 65535:
-            msg = f"invalid port {self.port} (expected 1-65535)"
+        # A plain int: a subclass may compare, or equal DEFAULT_SERVER, as it likes.
+        port = int.__index__(self.port)
+        if not 1 <= port <= 65535:
+            msg = f"invalid port {port} (expected 1-65535)"
             raise ValueError(msg)
+        object.__setattr__(self, "port", port)
         # Normalizes "localhost"; the field is frozen, so set it directly.
         object.__setattr__(self, "host", _literal_host(self.host, "adb server address"))
 
@@ -1076,12 +1080,16 @@ class AdbClient:
                 device's), or the protocol broke.
         """
         request = "sync:"
-        if not isinstance(remote_path, str):
-            msg = f"remote_path must be a str, not {type(remote_path).__name__}"
+        # type() and not isinstance(): an object may claim another class.
+        if not issubclass(type(remote_path), str):
+            msg = f"remote_path must be a string, not {type(remote_path).__name__}"
             raise TypeError(msg)
-        if not isinstance(data, (bytes, bytearray, memoryview)):
+        if not issubclass(type(data), (bytes, bytearray, memoryview)):
             # Checked here, not by the frames: empty text would send an empty file.
-            msg = f"data must be bytes, not {type(data).__name__}"
+            msg = (
+                "data must be bytes, bytearray or memoryview,"
+                f" not {type(data).__name__}"
+            )
             raise TypeError(msg)
         if isinstance(data, memoryview):
             # Count bytes, not items of another size.

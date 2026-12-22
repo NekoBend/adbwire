@@ -355,16 +355,18 @@ def test_the_pin_mixin_gives_a_device_only_read_device_names() -> None:
 
 def test_no_class_of_adbwire_defines_a_helper_name_of_the_tools() -> None:
     assert len(DOWNSTREAM_HELPER_NAMES) == 33
-    for cls in (_PinMixin, _DeviceState):
+    # No other base: whatever the mixin inherits comes ahead of the tools'
+    # own classes in a device class, as the mixin's own names do.
+    assert _PinMixin.__mro__ == (_PinMixin, _DeviceState, object)
+    for cls in _PinMixin.__mro__[:-1]:
         defined = DOWNSTREAM_HELPER_NAMES & set(vars(cls))
         assert not defined, (cls.__name__, sorted(defined))
-        declared = DOWNSTREAM_HELPER_NAMES & set(inspect.get_annotations(cls))
+        annotated = DOWNSTREAM_HELPER_NAMES & set(inspect.get_annotations(cls))
+        assert not annotated, (cls.__name__, sorted(annotated))
+        source = sys.modules[cls.__module__].__file__
+        assert source is not None
+        declared = DOWNSTREAM_HELPER_NAMES & class_declared(Path(source), cls.__name__)
         assert not declared, (cls.__name__, sorted(declared))
-    for path, name in (("pin.py", "_PinMixin"), ("state.py", "_DeviceState")):
-        declared = class_declared(SOURCE_DIR / path, name)
-        assert not DOWNSTREAM_HELPER_NAMES & declared, sorted(
-            DOWNSTREAM_HELPER_NAMES & declared
-        )
 
 
 def functions_of(cls: type) -> list[tuple[str, object]]:

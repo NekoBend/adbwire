@@ -45,24 +45,17 @@ TABLE = [
 ]
 
 
-# Every module of adbwire. The error classes of any of them count.
-MODULES = (
-    "adbwire",
-    "adbwire._json",
-    "adbwire.adb",
-    "adbwire.errors",
-    "adbwire.failure",
-    "adbwire.packagename",
-    "adbwire.pin",
-    "adbwire.select",
-    "adbwire.state",
-)
-
-
 def error_classes() -> set[type[AdbwireError]]:
-    """Return AdbwireError and every subclass of it, wherever it is defined."""
-    for name in MODULES:
-        importlib.import_module(name)
+    """Return AdbwireError and every subclass of it, wherever it is defined.
+
+    Every module in the source tree is imported first, so that each class that
+    is defined anywhere in adbwire is found.
+    """
+    for path in sorted(ADBWIRE.rglob("*.py")):
+        parts = path.relative_to(ADBWIRE.parent).with_suffix("").parts
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        importlib.import_module(".".join(parts))
     found: set[type[AdbwireError]] = set()
     pending: list[type[AdbwireError]] = [AdbwireError]
     while pending:

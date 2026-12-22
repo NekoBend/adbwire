@@ -275,3 +275,12 @@ def test_push_counts_the_bytes_of_a_view_with_wider_items(server):
     data = bytes(range(8))
     client_for(server).push(SERIAL, PATH, memoryview(data).cast("I"))
     assert [(p.data, p.chunks) for p in server.pushes] == [(data, (8,))]
+
+
+class _BytesClaimingAView(bytes):
+    __class__ = memoryview  # type: ignore[assignment]
+
+
+def test_push_sends_bytes_that_claim_to_be_a_view_as_they_are(server):
+    client_for(server).push(SERIAL, PATH, _BytesClaimingAView(b"abc"))
+    assert [(p.data, p.chunks) for p in server.pushes] == [(b"abc", (3,))]

@@ -1091,9 +1091,9 @@ class AdbClient:
                 f" not {type(data).__name__}"
             )
             raise TypeError(msg)
-        if isinstance(data, memoryview):
+        if issubclass(type(data), memoryview):
             # Count bytes, not items of another size.
-            data = data.tobytes()
+            data = bytes(memoryview(data))
         if (
             not remote_path.startswith("/")
             or any(char in remote_path for char in ",\n\0")

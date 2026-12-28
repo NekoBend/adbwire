@@ -71,6 +71,18 @@ def test_a_line_in_parts_is_read_within_the_time(
     assert stream.read_line(timeout=0.75) == b"abcd"
 
 
+class _StoppedClock:
+    """So that a pause of the machine is no timeout."""
+
+    def perf_counter(self) -> float:
+        return START
+
+
+@pytest.fixture
+def _stopped_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(adb, "time", _StoppedClock())
+
+
 class _BrokenSocket:
     """A socket whose reads and writes fail like the host system's."""
 
@@ -104,6 +116,7 @@ RESET_ERRORS = [
 ]
 
 
+@pytest.mark.usefixtures("_stopped_clock")
 @pytest.mark.parametrize("error", RESET_ERRORS, ids=lambda e: type(e).__name__)
 def test_a_stream_that_resets_says_so_when_read_or_written(error: OSError) -> None:
     stream = broken_stream(error)
@@ -115,6 +128,7 @@ def test_a_stream_that_resets_says_so_when_read_or_written(error: OSError) -> No
     assert write.value.details["reason"] == STREAM_RESET
 
 
+@pytest.mark.usefixtures("_stopped_clock")
 def test_any_other_stream_error_keeps_no_reason() -> None:
     stream = broken_stream(OSError(5, "I/O error"))
     with pytest.raises(AdbError) as read:

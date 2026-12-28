@@ -334,12 +334,20 @@ def test_other_names_in_the_temporary_directory_are_blocked(name):
         os.remove(temporary_directory() / name)  # noqa: PTH107
 
 
-def test_a_tempfile_name_is_allowed_only_directly_inside_the_directory():
+def test_a_tempfile_name_is_allowed_only_directly_inside_the_directory(
+    monkeypatch, outside
+):
+    # A folder of its own stands in for the temporary directory: the real one
+    # has no folder above it when it is the root of a drive.
+    folder = outside.resolve() / "temp"
+    monkeypatch.setattr(conftest, "_TEMP_DIRECTORY", folder)
     name = "tmpzq8_x3k1"
+    with pytest.raises(FileNotFoundError):
+        os.remove(folder / name)  # noqa: PTH107
     with pytest.raises(FileModificationBlockedError):
-        os.remove(temporary_directory() / "sub" / name)  # noqa: PTH107
+        os.remove(folder / "sub" / name)  # noqa: PTH107
     with pytest.raises(FileModificationBlockedError):
-        os.remove(temporary_directory().parent / name)  # noqa: PTH107
+        os.remove(folder.parent / name)  # noqa: PTH107
 
 
 def test_only_unlinking_is_allowed_for_a_tempfile_name():
@@ -862,10 +870,13 @@ def test_a_descriptor_given_to_open_is_not_a_path(tmp_path, blocked_attempts):
     assert not blocked_attempts
 
 
-def test_a_write_open_is_judged_where_the_event_says():
-    # Calls the check directly, with the arguments of the audit event.
+def test_a_write_open_is_judged_where_the_event_says(tmp_path):
+    # Calls the check directly, with the arguments of the audit event. The root
+    # is the test's own folder: the system's temporary directory can hold the
+    # repository, and everything below the root is exempt.
     check = conftest._check_open_event
-    root = Path(tempfile.gettempdir())
+    root = tmp_path.resolve()
+    assert not VICTIM.is_relative_to(root)
     victim = str(VICTIM)
     with pytest.raises(FileModificationBlockedError):
         check((victim, "w", 0), root)

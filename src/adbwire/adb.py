@@ -511,8 +511,9 @@ class DeviceInfo:
     """One line of ``adb devices -l``.
 
     `serial_exact` is False when the server sent a serial that is not UTF-8.
-    `serial` then has U+FFFD where bytes could not be read, so it names no
-    device: only a request with the `transport_id` reaches this one.
+    `serial` then has U+FFFD where bytes could not be read. A request by it does
+    not reach this device, and can reach another one whose real serial looks the
+    same: use the `transport_id`, when there is one.
     """
 
     serial: str

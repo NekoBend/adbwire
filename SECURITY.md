@@ -16,7 +16,7 @@ adbwire is alpha software, and no version is tagged yet. Only the latest commit 
 
 Any way to make adbwire break a network, process or privacy rule that its documentation states is a vulnerability. For example:
 
-- adbwire connects to an address other than the adb server it was given, found in the environment or, with neither, `127.0.0.1:5037`, or makes a DNS lookup. What Windows does when adb is looked for in a network folder that `PATH`, a variable or an argument names is not meant.
+- adbwire connects to an address other than the adb server it was given, found in the environment or, with neither, `127.0.0.1:5037`, or makes a DNS lookup. The one exception is what Windows does to look at a network folder during a search for adb that the README describes; a search that should not happen counts.
 - adbwire starts a program other than `adb start-server`, starts it through a shell, or starts it when an address was chosen or starting the server was turned off, or from a device object that has begun pinning and is used for one request at a time.
 - An adb server that adbwire starts itself gets `ADB_SERVER_SOCKET`, `ANDROID_ADB_SERVER_ADDRESS` or `ANDROID_ADB_SERVER_PORT` from the environment, or does not get `ADB_MDNS=0`.
 - adbwire runs an adb that it found in a way the README rules out (the current folder searched implicitly, a relative `PATH` entry or SDK folder, a `.bat` or `.cmd` file on Windows).

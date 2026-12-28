@@ -31,6 +31,7 @@ from adbwire.errors import (
     DeviceUnauthorizedError,
     MultipleDevicesError,
 )
+from adbwire.failure import _shown
 
 READY_STATE: Final = "device"
 
@@ -129,7 +130,7 @@ def _select_requested(candidates: Sequence[DeviceInfo], serial: str) -> DeviceIn
             return candidate
         raise _state_error(
             candidate.state,
-            f"device {serial!r} is {candidate.state}",
+            f"device {serial!r} is {_shown(candidate.state)}",
             {"serial": serial, "state": candidate.state},
         )
     raise DeviceNotFoundError(
@@ -178,7 +179,7 @@ def select_device(
     raise _state_error(
         "unauthorized" if "unauthorized" in states else "",
         "no device is ready: "
-        + ", ".join(f"{c.serial} is {c.state}" for c in candidates),
+        + ", ".join(f"{_shown(c.serial)} is {_shown(c.state)}" for c in candidates),
         {"devices": _brief(candidates)},
     )
 

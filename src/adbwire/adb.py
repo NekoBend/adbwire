@@ -35,7 +35,7 @@ from adbwire.errors import (
     DeviceOfflineError,
     DeviceUnauthorizedError,
 )
-from adbwire.failure import _escaped
+from adbwire.failure import _escaped, _shown
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -144,7 +144,9 @@ def adb_variables(tool_variable: str | None = None) -> tuple[str, ...]:
 
 def _adb_not_found_hint(tool_variable: str | None) -> str:
     """The hint of a server that was not started because adb is not found."""
-    return _START_HINTS["adb_not_found"] + " or ".join(adb_variables(tool_variable))
+    return _START_HINTS["adb_not_found"] + " or ".join(
+        _shown(name) for name in adb_variables(tool_variable)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,11 +361,11 @@ def _named_adb(value: str | os.PathLike[str], source: str, path_value: str) -> P
     if text and not os.path.dirname(text):  # noqa: PTH120 - Path("./adb") is "adb"
         return _adb_on_path(text, source, path_value)
     if not _is_file(path):
-        msg = f"{source}: not an existing file: {path}"
+        msg = f"{source}: not an existing file: {_shown(str(path))}"
         raise ValueError(msg)
     _check_windows_name(path, source)
     if not os.access(path, os.X_OK):
-        msg = f"{source}: not an executable file: {path}"
+        msg = f"{source}: not an executable file: {_shown(str(path))}"
         raise ValueError(msg)
     return path.absolute()
 
@@ -378,7 +380,7 @@ def _adb_on_path(name: str, source: str, path_value: str) -> Path:
     if found is None:
         msg = (
             f"{source}: no executable {name!r} on PATH (a file in the current"
-            f" directory is written with its directory, as in ./{name})"
+            f" directory is written with its directory, as in ./{_shown(name)})"
         )
         raise ValueError(msg)
     return found
@@ -392,7 +394,7 @@ def _check_windows_name(path: Path, source: str) -> None:
     directory first.
     """
     if sys.platform == "win32" and path.suffix.lower() != ".exe":
-        msg = f"{source}: on Windows adb must be an .exe file: {path}"
+        msg = f"{source}: on Windows adb must be an .exe file: {_shown(str(path))}"
         raise ValueError(msg)
 
 
@@ -465,7 +467,7 @@ def find_adb(
     for variable in adb_variables(tool_variable):
         if configured := env.get(variable):
             with _read_from(variable):
-                return _named_adb(configured, variable, path_value)
+                return _named_adb(configured, _shown(variable), path_value)
     name = "adb.exe" if sys.platform == "win32" else "adb"
     if on_path := _search_path(path_value, name):
         return on_path
@@ -769,7 +771,7 @@ def _send_request(sock: socket.socket, request: str) -> str | None:
 
 def _fail(request: str, message: str) -> AdbError:
     return AdbError(
-        f"adb server refused the request: {message}",
+        f"adb server refused the request: {_shown(message)}",
         details={"request": request, "message": message},
     )
 
@@ -1071,8 +1073,8 @@ class AdbClient:
         the sync service is requested.
 
         Raises:
-            AdbError: The device refused the file (the message is the
-                device's), or the protocol broke.
+            AdbError: The device refused the file (``details["message"]`` is
+                the device's text), or the protocol broke.
         """
         request = "sync:"
         if (
@@ -1114,8 +1116,9 @@ class AdbClient:
                     msg = "adb server sent an invalid sync failure"
                     raise AdbError(msg, details={"request": request})
                 message = _read_exact(sock, size, request).decode("utf-8", "replace")
+                shown = _shown(message)
                 raise AdbError(
-                    f"the device refused the file: {message}",
+                    f"the device refused the file: {shown}",
                     details={"request": request, "message": message},
                 )
             msg = "adb server sent an unknown sync status"

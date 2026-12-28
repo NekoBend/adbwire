@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import io
 import threading
+import tracemalloc
 from typing import TYPE_CHECKING
 
 import pytest
@@ -379,6 +380,55 @@ def test_a_refused_push_keeps_no_hold_of_a_view_made_for_it(server, path, more):
                 caught.append(error)  # with its traceback
         source.write(b"longer than before" * SYNC_CHUNK)  # resizes the buffer
     assert len(caught) == 1
+
+
+class _Stop(Exception):  # noqa: N818
+    """Ends the building of what is sent, as a lack of memory could."""
+
+
+class _StopsAtTheEnd(list):
+    """Takes one piece of data, then fails."""
+
+    def append(self, frame) -> None:
+        if len(self) == 2:
+            raise _Stop
+        super().append(frame)
+
+
+def test_building_that_fails_keeps_no_hold_of_the_data() -> None:
+    source = io.BytesIO(b"x" * (2 * SYNC_CHUNK))
+    kept: list[Exception] = []
+    with source, source.getbuffer() as view:
+        frames = _StopsAtTheEnd([b"SEND"])
+        try:
+            adb._add_data(frames, view[6:])
+        except _Stop as error:
+            kept.append(error)
+    assert source.closed  # BufferError while something holds a view of it
+    assert len(kept) == 1
+
+
+@pytest.mark.parametrize("more", [{"transport_id": "7"}, {"mtime": "1"}, {}])
+def test_the_error_of_a_push_keeps_no_copy_of_the_file(server, more):
+    if tracemalloc.is_tracing():
+        pytest.skip("memory is traced already (-X tracemalloc)")
+    server.fail_pushes("Read-only file system")
+    client = client_for(server)
+    data = b"x" * (32 * SYNC_CHUNK)
+    kept: list[Exception] = []
+    tracemalloc.start()
+    try:
+        try:
+            client.push(SERIAL, PATH, data, **more)
+        except (AdbError, TypeError) as error:
+            kept.append(error)  # with its traceback
+        held = tracemalloc.get_traced_memory()[0]
+    finally:
+        tracemalloc.stop()
+    assert len(kept) == 1
+    # The fake server, in this process, keeps what it was sent.
+    received = sum(len(push.data) for push in server.pushes)
+    assert held < received + len(data) // 2
 
 
 class _Part(bytes):

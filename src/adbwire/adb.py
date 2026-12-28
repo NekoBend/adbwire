@@ -750,13 +750,16 @@ def _as_bytes(view: memoryview) -> memoryview:
         return memoryview(view.tobytes())
 
 
-def _data_frames(data: bytes | bytearray | memoryview) -> list[bytes]:
-    """The content of a file in the pieces that the sync service takes."""
-    frames: list[bytes] = []
-    for start in range(0, len(data), SYNC_CHUNK):
-        piece = data[start : start + SYNC_CHUNK]
-        frames.append(b"DATA" + len(piece).to_bytes(4, "little") + piece)
-    return frames
+def _add_data(frames: list[bytes], data: bytes | bytearray | memoryview) -> None:
+    """Add the content of a file to `frames`, in the pieces that the sync
+    service takes; this frame keeps nothing of it (see `_push_content`)."""
+    piece: bytes | bytearray | memoryview = b""
+    try:
+        for start in range(0, len(data), SYNC_CHUNK):
+            piece = data[start : start + SYNC_CHUNK]
+            frames.append(b"DATA" + len(piece).to_bytes(4, "little") + piece)
+    finally:
+        del data, piece
 
 
 def _push_content(
@@ -766,8 +769,9 @@ def _push_content(
 
     Nothing of `data` is left in this frame when it raises: a view of it that
     an error's traceback keeps would stop the caller from closing or resizing
-    the buffer behind it.
+    the buffer behind it, and a copy would live as long as the error.
     """
+    frames: list[bytes] = []
     try:
         # type() and not isinstance(): an object may claim another class.
         if not issubclass(type(remote_path), str):
@@ -793,15 +797,17 @@ def _push_content(
             raise ValueError(msg)
         spec = f"{remote_path},{mode:d}".encode()
         done = b"DONE" + (mtime & 0xFFFFFFFF).to_bytes(4, "little")
+        frames.append(b"SEND" + len(spec).to_bytes(4, "little") + spec)
         if issubclass(type(data), memoryview):
             with memoryview(data) as given, _as_bytes(given) as view:
-                frames = _data_frames(view)
+                _add_data(frames, view)
         else:
-            frames = _data_frames(data)
-        send = b"SEND" + len(spec).to_bytes(4, "little") + spec
-        return b"".join([send, *frames, done])
+            _add_data(frames, data)
+        frames.append(done)
+        return b"".join(frames)
     finally:
         del data
+        frames.clear()
 
 
 def _read_length_prefixed(sock: socket.socket, request: str) -> bytes:
@@ -1159,33 +1165,42 @@ class AdbClient:
             content = _push_content(remote_path, data, mode, mtime)
         finally:
             del data  # see `_push_content`
-        with self._open_service(serial, request, transport_id, _before_send) as sock:
-            try:
-                sock.sendall(content)
-            except OSError as exc:
-                msg = f"sending to the adb server failed: {exc}"
-                raise AdbError(msg, details={"request": request}) from exc
-            status = _read_exact(sock, 8, request)
-            if status[:4] == b"OKAY":
-                if status[4:] != bytes(4):
-                    msg = "adb server sent a sync reply with a length other than 0"
-                    raise AdbError(msg, details={"request": request})
-                with contextlib.suppress(OSError):
-                    sock.sendall(b"QUIT" + bytes(4))
-                return
-            if status[:4] == b"FAIL":
-                size = int.from_bytes(status[4:], "little")
-                if size > 4096:
-                    msg = "adb server sent an invalid sync failure"
-                    raise AdbError(msg, details={"request": request})
-                message = _read_exact(sock, size, request).decode("utf-8", "replace")
-                shown = _shown(message)
+        try:
+            with self._open_service(
+                serial, request, transport_id, _before_send
+            ) as sock:
+                try:
+                    sock.sendall(content)
+                except OSError as exc:
+                    msg = f"sending to the adb server failed: {exc}"
+                    raise AdbError(msg, details={"request": request}) from exc
+                status = _read_exact(sock, 8, request)
+                if status[:4] == b"OKAY":
+                    if status[4:] != bytes(4):
+                        msg = "adb server sent a sync reply with a length other than 0"
+                        raise AdbError(msg, details={"request": request})
+                    with contextlib.suppress(OSError):
+                        sock.sendall(b"QUIT" + bytes(4))
+                    return
+                if status[:4] == b"FAIL":
+                    size = int.from_bytes(status[4:], "little")
+                    if size > 4096:
+                        msg = "adb server sent an invalid sync failure"
+                        raise AdbError(msg, details={"request": request})
+                    message = _read_exact(sock, size, request).decode(
+                        "utf-8", "replace"
+                    )
+                    shown = _shown(message)
+                    raise AdbError(
+                        f"the device refused the file: {shown}",
+                        details={"request": request, "message": message},
+                    )
+                msg = "adb server sent an unknown sync status"
                 raise AdbError(
-                    f"the device refused the file: {shown}",
-                    details={"request": request, "message": message},
+                    msg, details={"request": request, "status": status.hex()}
                 )
-            msg = "adb server sent an unknown sync status"
-            raise AdbError(msg, details={"request": request, "status": status.hex()})
+        finally:
+            del content  # an error that is kept would keep the whole file
 
     def _host_query(self, request: str) -> bytes:
         with self._connect() as sock:

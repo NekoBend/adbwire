@@ -573,7 +573,8 @@ def parse_devices_l(text: str) -> list[DeviceInfo]:
     after the serial up to the first token that looks like a ``key:value``
     field, whatever the key. Unknown keys are ignored and lines that cannot be
     parsed are skipped. The serial of a device without one is the literal
-    ``(no serial number)``.
+    ``(no serial number)``. `serial_exact` is always True here: a text no longer
+    shows what the server sent.
     """
     devices = (_parse_device_line(line) for line in text.splitlines())
     return [device for device in devices if device is not None]
@@ -1091,7 +1092,10 @@ class AdbClient:
     does not end in time is stopped. Creating and stopping that process can make
     it take longer than that, and leaves less time for the looks; on Windows it
     can take much longer, when a process that adb left behind keeps the output
-    open. None gives adb 30 seconds. After an adb that ended with 0 the server
+    open. An adb whose output is still open when the time is over counts as one
+    that did not end in time, also when it has ended itself.
+
+    None gives adb 30 seconds. After an adb that ended with 0 the server
     is then looked for during 5 more, where one look can take the client's
     timeout. With or without a limit, there is one look after another exit
     status, and none after an adb that was stopped.

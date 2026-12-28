@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from adbwire import adb
 from adbwire.adb import (
     DEFAULT_SERVER,
     AdbClient,
@@ -89,9 +90,21 @@ def test_the_rest_is_read_as_the_text_is(
 
 def test_a_device_made_by_hand_is_exact() -> None:
     assert DeviceInfo("a", "device") == DeviceInfo("a", "device", serial_exact=True)
+    assert DeviceInfo("a", "device") != DeviceInfo("a", "device", serial_exact=False)
 
 
 def test_a_connection_sends_small_requests_at_once(fake_adb: FakeAdbServer) -> None:
     host, port = fake_adb.address.removeprefix("tcp:").rsplit(":", 1)
     with AdbClient(ServerAddress(host, int(port)))._open() as sock:
         assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY) != 0
+
+
+def test_a_connection_that_refuses_the_option_is_used(
+    fake_adb: FakeAdbServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_args: object) -> None:
+        raise OSError(22, "invalid argument")
+
+    monkeypatch.setattr(adb._Socket, "setsockopt", refuse, raising=False)
+    host, port = fake_adb.address.removeprefix("tcp:").rsplit(":", 1)
+    assert AdbClient(ServerAddress(host, int(port))).server_version() == 41

@@ -263,8 +263,8 @@ class _PinMixin(_DeviceState):
         if changing:
             # The proven epoch, not the present one: another thread's request may
             # have failed since `_pin` looked. A move is proven too, but `pin`
-            # then names the old number. The epoch is read first: a move after
-            # that changes it, and the guard sees it.
+            # then names the old number. The epoch is read first: a move
+            # between that and the guard's own check is seen by the guard.
             epoch = self._proven if pin else self._epoch
             if pin and pin["transport_id"] != self._transport_id:
                 raise self._unproven()

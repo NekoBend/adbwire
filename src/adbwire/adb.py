@@ -819,6 +819,19 @@ def _read_length_prefixed(sock: socket.socket, request: str) -> bytes:
     return _read_exact(sock, length, request)
 
 
+def _plain_text(value: object, name: str) -> str:
+    """`value` as a plain str, or `TypeError` when it is no string.
+
+    Sent through an f-string as it is, ``b"x"`` would become ``b'x'``, and a
+    str subclass could write itself another way.
+    """
+    # type() and not isinstance(): an object may claim another class.
+    if not issubclass(type(value), str):
+        msg = f"{name} must be a string, not {type(value).__name__}"
+        raise TypeError(msg)
+    return str.__str__(value)
+
+
 def _encode_request(request: str) -> bytes:
     """Return the bytes of `request`, or raise `ValueError` when it cannot be
     sent: it is too long, or not all of it can be written as UTF-8."""
@@ -1028,6 +1041,9 @@ class AdbClient:
                 msg = f"adb_path must be an absolute path, not {str(adb_path)!r}"
                 raise ValueError(msg)
             _check_windows_name(adb_path, "adb_path")
+        if type(start_server) is not bool:
+            msg = f"start_server must be a bool, not {type(start_server).__name__}"
+            raise TypeError(msg)
         self._address = address
         self._adb_path = adb_path
         self._start_server = start_server
@@ -1088,7 +1104,7 @@ class AdbClient:
         """
         return self._device_service(
             serial,
-            f"shell:{command}",
+            f"shell:{_plain_text(command, 'command')}",
             timeout,
             transport_id,
             _before_send,
@@ -1108,7 +1124,8 @@ class AdbClient:
 
         `timeout` and `transport_id` are as for `shell`.
         """
-        return self._device_service(serial, f"exec:{command}", timeout, transport_id)
+        service = f"exec:{_plain_text(command, 'command')}"
+        return self._device_service(serial, service, timeout, transport_id)
 
     def open_exec(
         self,
@@ -1127,7 +1144,7 @@ class AdbClient:
         allows by default (the client's timeout when None); `transport_id` and
         `_before_send` are as for `shell`.
         """
-        service = f"exec:{command}"
+        service = f"exec:{_plain_text(command, 'command')}"
         if timeout is not None:
             # Added to a clock reading by `ExecStream.read_line`, for which 0
             # and less are a time that is already over.
@@ -1212,6 +1229,7 @@ class AdbClient:
 
     @staticmethod
     def _transport_selector(serial: str, transport_id: int | None) -> str:
+        serial = _plain_text(serial, "serial")
         if transport_id is None:
             return f"host:transport:{serial}"
         if isinstance(transport_id, bool) or not isinstance(transport_id, int):

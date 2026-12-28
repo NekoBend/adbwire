@@ -11,7 +11,7 @@ from __future__ import annotations
 import contextlib
 import math
 from array import array
-from enum import IntEnum
+from enum import Enum, IntEnum
 from fractions import Fraction
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
@@ -85,6 +85,16 @@ class _ClaimsStr:
     __class__ = str  # type: ignore[assignment]
 
 
+def call_with(client: AdbClient, method: str, name: str, value: object) -> None:
+    """Call `method` with one wrong value, and a right one for all others."""
+    given: dict[str, object] = {"serial": SERIAL, name: value}
+    if method == "push":
+        given |= {"remote_path": PATH, "data": b"a"}
+    else:
+        given.setdefault("command", "echo ok")
+    getattr(client, method)(**given)
+
+
 WRONG_TIMES: dict[str, tuple[object, type[Exception]]] = {
     "negative": (-1, ValueError),
     "nan": (math.nan, ValueError),
@@ -112,6 +122,18 @@ WRONG: dict[str, tuple[Request, type[Exception]]] = {
         lambda c: c.open_exec(SERIAL, NOT_UTF8),
         UnicodeEncodeError,
     ),
+    **{
+        f"{method}-{name}-{type(value).__name__}": (
+            lambda client, method=method, name=name, value=value: call_with(
+                client, method, name, value
+            ),
+            TypeError,
+        )
+        for method in ("shell", "exec_out", "open_exec", "push")
+        for name in ("serial", "command")
+        for value in (123, b"true", None, ["true"], _ClaimsStr())
+        if (method, name) != ("push", "command")
+    },
     "serial-too-long": (lambda c: c.shell(TOO_LONG, "echo ok"), ValueError),
     "serial-not-utf8": (lambda c: c.shell(NOT_UTF8, "echo ok"), UnicodeEncodeError),
     "open_exec-serial-too-long": (
@@ -385,3 +407,30 @@ def test_wrong_push_arguments_do_not_reach_the_last_check(
         with pytest.raises(TypeError):
             client.push(SERIAL, path, data, _before_send=lambda: called.append(True))  # ty: ignore[invalid-argument-type]
     assert called == []
+
+
+def test_a_wrong_serial_is_refused_beside_a_transport_id(
+    server: FakeAdbServer, connections: list[object]
+) -> None:
+    with pytest.raises(TypeError, match="serial must be a string, not int"):
+        client_for(server).shell(123, "echo ok", transport_id=7)  # ty: ignore[invalid-argument-type]
+    assert (connections, server.requests) == ([], [])
+
+
+class _Command(str, Enum):  # noqa: UP042 - it formats itself as its name
+    OK = "echo ok"
+
+
+class _Serial(str, Enum):  # noqa: UP042
+    DEVICE = SERIAL
+
+
+def test_a_str_subclass_is_sent_as_its_text(server: FakeAdbServer) -> None:
+    assert client_for(server).shell(_Serial.DEVICE, _Command.OK) == b"ok\n"
+    assert server.requests == [f"host:transport:{SERIAL}", "shell:echo ok"]
+
+
+@pytest.mark.parametrize("value", ["false", "", 0, 1, None])
+def test_a_client_takes_only_a_bool_as_start_server(value: object) -> None:
+    with pytest.raises(TypeError, match="start_server must be a bool, not "):
+        AdbClient(DEFAULT_SERVER, start_server=value)  # ty: ignore[invalid-argument-type]

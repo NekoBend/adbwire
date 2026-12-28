@@ -7,8 +7,10 @@ line prints for it is up to that command line. The tools built on adbwire
 re-export these classes, so their names are the same objects.
 
 A wrong argument or environment variable is not an `AdbwireError`: it raises
-`TypeError`, `ValueError` or `OverflowError` before anything is contacted.
-`AdbVariableError` is the `ValueError` of a variable.
+`TypeError`, `ValueError` or `OverflowError`. A request of `AdbClient` raises it
+before anything is contacted; a pinned device object checks its pin first, so
+there the adb server or the device may have been asked before. `AdbVariableError`
+is the `ValueError` of a variable.
 """
 
 from __future__ import annotations

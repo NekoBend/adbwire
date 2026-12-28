@@ -1063,13 +1063,17 @@ class AdbClient:
 
     `start_timeout` is the time, in seconds, for starting the server: for ``adb
     start-server`` and the looks for the server after it together. An adb that
-    does not end in time is stopped. Creating and stopping that process comes on
-    top; on Windows stopping it can take much longer, when a process that it
-    left behind keeps the output open. None gives adb 30 seconds and then looks for the
-    server for 5 more, where one look can take the client's timeout. When no
-    server comes up, the details of `AdbServerUnavailableError` have what adb
-    printed. `start_output_limit` is how many characters of it are kept, counted
-    before they are escaped.
+    does not end in time is stopped. Creating and stopping that process can make
+    it take longer than that, and leaves less time for the looks; on Windows it
+    can take much longer, when a process that adb left behind keeps the output
+    open. None gives adb 30 seconds. After an adb that ended with 0 the server
+    is then looked for during 5 more, where one look can take the client's
+    timeout. With or without a limit, there is one look after another exit
+    status, and none after an adb that was stopped.
+
+    When no server comes up, the details of `AdbServerUnavailableError` have
+    what adb printed. `start_output_limit` is how many characters of it are
+    kept, counted before they are escaped.
 
     Raises:
         TypeError: `start_server` is not a bool, `start_timeout` is neither a

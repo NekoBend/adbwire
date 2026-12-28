@@ -21,7 +21,7 @@ from typing import Final
 
 # Imported at run time, not only for type checking, so that
 # typing.get_type_hints() resolves the annotations of the public API.
-from adbwire.adb import DeviceInfo  # noqa: TC001
+from adbwire.adb import MAX_SHORT_OUTPUT_BYTES, DeviceInfo
 from adbwire.errors import (
     AdbError,
     AdbServerUnavailableError,
@@ -545,7 +545,10 @@ class _PinMixin(_DeviceState):
         """
         try:
             raw = self._client.shell(
-                self.serial, IDENTITY_COMMAND, transport_id=transport
+                self.serial,
+                IDENTITY_COMMAND,
+                transport_id=transport,
+                _max_output=MAX_SHORT_OUTPUT_BYTES,
             )
         except (AdbServerUnavailableError, DeviceUnauthorizedError):
             raise  # no use waiting: the wait fails with it
@@ -578,7 +581,10 @@ class _PinMixin(_DeviceState):
             raise DeviceNotFoundError(msg, details=details)
         found = _parse_identity(
             self._client.shell(
-                self.serial, IDENTITY_COMMAND, transport_id=transport
+                self.serial,
+                IDENTITY_COMMAND,
+                transport_id=transport,
+                _max_output=MAX_SHORT_OUTPUT_BYTES,
             ).decode("utf-8", errors="replace")
         )
         if found is None or not found.fingerprint:

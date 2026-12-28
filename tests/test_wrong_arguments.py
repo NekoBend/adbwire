@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import contextlib
 import math
+from array import array
+from enum import IntEnum
 from fractions import Fraction
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
@@ -123,6 +125,7 @@ WRONG: dict[str, tuple[Request, type[Exception]]] = {
     "push-data-empty-list": (lambda c: push(c, []), TypeError),
     "push-data-list": (lambda c: push(c, [1]), TypeError),
     "push-path-not-str": (lambda c: push_to(c, PurePosixPath(PATH)), TypeError),
+    "push-data-array": (lambda c: push(c, array("B", [1])), TypeError),
     "push-data-dict": (lambda c: push(c, {0: b"a"}), TypeError),
     "push-data-claims-bytes": (lambda c: push(c, _ClaimsBytes()), TypeError),
     "push-path-claims-str": (lambda c: push_to(c, _ClaimsStr()), TypeError),
@@ -363,3 +366,22 @@ class _Refuses(int):
         return True
 
     __hash__ = int.__hash__
+
+
+class _Port(IntEnum):
+    ADB = 5037
+
+
+def test_a_server_address_takes_a_named_port() -> None:
+    assert str(ServerAddress("127.0.0.1", _Port.ADB)) == "tcp:127.0.0.1:5037"
+
+
+def test_wrong_push_arguments_do_not_reach_the_last_check(
+    server: FakeAdbServer,
+) -> None:
+    called: list[bool] = []
+    client = client_for(server)
+    for path, data in ((PATH, ""), (None, b"a")):
+        with pytest.raises(TypeError):
+            client.push(SERIAL, path, data, _before_send=lambda: called.append(True))  # ty: ignore[invalid-argument-type]
+    assert called == []

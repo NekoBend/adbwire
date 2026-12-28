@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import ctypes
 import threading
 from typing import TYPE_CHECKING
 
 import pytest
 
+from adbwire import adb
 from adbwire.adb import SYNC_CHUNK, AdbClient, ServerAddress
 from adbwire.errors import AdbError, DeviceNotFoundError
 
@@ -284,3 +286,38 @@ class _BytesClaimingAView(bytes):
 def test_push_sends_bytes_that_claim_to_be_a_view_as_they_are(server):
     client_for(server).push(SERIAL, PATH, _BytesClaimingAView(b"abc"))
     assert [(p.data, p.chunks) for p in server.pushes] == [(b"abc", (3,))]
+
+
+@pytest.mark.parametrize(
+    "view",
+    [
+        memoryview(bytes(range(16)))[::2],
+        memoryview(bytes(range(16))).cast("I")[::2],
+        memoryview(bytes(range(16))).cast("B", (4, 4)),
+        memoryview((ctypes.c_uint32 * 2)(1, 2)),
+        memoryview(b""),
+        memoryview(b"").cast("I"),
+        memoryview(bytearray(b"abc")).toreadonly(),
+    ],
+    ids=["gaps", "wide_gaps", "table", "ctypes", "empty", "empty_wide", "read_only"],
+)
+def test_push_sends_the_bytes_of_every_view(server, view):
+    client_for(server).push(SERIAL, PATH, view)
+    (push,) = server.pushes
+    assert push.data == view.tobytes()
+    assert sum(push.chunks) == len(view.tobytes())
+
+
+def test_push_splits_a_wide_view_at_the_sync_limit(server):
+    data = bytes(range(256)) * (SYNC_CHUNK // 256 + 1)
+    client_for(server).push(SERIAL, PATH, memoryview(data).cast("I"))
+    (push,) = server.pushes
+    assert push.data == data
+    assert push.chunks == (SYNC_CHUNK, 256)
+
+
+def test_a_view_is_not_copied_before_it_is_split():
+    data = bytes(1000)
+    shown = adb._as_bytes(memoryview(data).cast("I"))
+    assert isinstance(shown, memoryview)
+    assert shown.obj is data

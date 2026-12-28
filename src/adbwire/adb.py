@@ -735,6 +735,15 @@ def _read_to_eof(sock: socket.socket, request: str) -> bytes:
     return b"".join(chunks)
 
 
+def _as_bytes(view: memoryview) -> memoryview | bytes:
+    """The bytes of `view`, so that its length counts bytes and not items of
+    another size; copied only when the view cannot show them itself."""
+    try:
+        return view.cast("B")
+    except (TypeError, ValueError):  # with gaps, empty, or of a foreign format
+        return view.tobytes()
+
+
 def _read_length_prefixed(sock: socket.socket, request: str) -> bytes:
     length = _parse_hex4(_read_exact(sock, 4, request))
     if length is None:
@@ -1092,9 +1101,6 @@ class AdbClient:
                 f" not {type(data).__name__}"
             )
             raise TypeError(msg)
-        if issubclass(type(data), memoryview):
-            # Count bytes, not items of another size.
-            data = bytes(memoryview(data))
         if (
             not remote_path.startswith("/")
             or any(char in remote_path for char in ",\n\0")
@@ -1106,6 +1112,8 @@ class AdbClient:
                 f" comma, line feed or NUL, and be at most {MAX_REMOTE_PATH} bytes)"
             )
             raise ValueError(msg)
+        if issubclass(type(data), memoryview):
+            data = _as_bytes(memoryview(data))
         spec = f"{remote_path},{mode:d}".encode()
         # Built before connecting: data or a time of a wrong type sends nothing.
         frames = [b"SEND" + len(spec).to_bytes(4, "little") + spec]

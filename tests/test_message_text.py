@@ -12,8 +12,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from adbwire import pin
-from adbwire.adb import SERVER_TEXT_LIMIT, AdbClient, DeviceInfo, ServerAddress
-from adbwire.errors import AdbError, AdbwireError, DeviceNotFoundError
+from adbwire.adb import AdbClient, DeviceInfo, ServerAddress, find_adb
+from adbwire.errors import (
+    AdbError,
+    AdbVariableError,
+    AdbwireError,
+    DeviceNotFoundError,
+)
 from adbwire.select import select_device
 
 from .pin_device import SERIAL, BarePin
@@ -27,6 +32,9 @@ if TYPE_CHECKING:
 # turns the direction of the text round.
 HOSTILE = "bad\x1b[2J\x1b[31m\x1b]0;x\x07\r\n\x9b1m\u202eend"
 SHOWN = r"bad\x1b[2J\x1b[31m\x1b]0;x\x07\r\n\x9b1m\u202eend"
+
+
+LIMIT = 1000  # characters of the text, before they are escaped
 
 
 def client_for(server: FakeAdbServer) -> AdbClient:
@@ -52,20 +60,34 @@ def test_a_refused_file_is_escaped(fake_adb: FakeAdbServer) -> None:
     assert caught.value.details["message"] == HOSTILE
 
 
-def test_an_ordinary_text_is_shown_as_it_is(fake_adb: FakeAdbServer) -> None:
-    text = "couldn't create file: Read-only file system"
+@pytest.mark.parametrize(
+    "text",
+    [
+        "couldn't create file: Read-only file system",
+        'couldn\'t create file "a"',
+        r"remote open '/sdcard/a\b' failed",
+        "no such file: /sdcard/\u65e5\u672c\u8a9e",
+    ],
+)
+def test_an_ordinary_text_is_shown_as_it_is(fake_adb: FakeAdbServer, text: str) -> None:
+    fake_adb.add_device(SERIAL)
+    fake_adb.allow_sync(SERIAL)
     fake_adb.fail_request("host:version", text)
+    fake_adb.fail_pushes(text)
     with pytest.raises(AdbError) as caught:
         client_for(fake_adb).server_version()
     assert str(caught.value) == f"adb server refused the request: {text}"
+    with pytest.raises(AdbError) as caught:
+        client_for(fake_adb).push(SERIAL, "/data/local/tmp/x", b"x")
+    assert str(caught.value) == f"the device refused the file: {text}"
 
 
 def test_a_long_text_is_cut_in_the_message_only(fake_adb: FakeAdbServer) -> None:
-    text = "x" * (SERVER_TEXT_LIMIT + 1)
+    text = "x" * (LIMIT + 1)
     fake_adb.fail_request("host:version", text)
     with pytest.raises(AdbError) as caught:
         client_for(fake_adb).server_version()
-    assert str(caught.value).endswith(f": {'x' * SERVER_TEXT_LIMIT}")
+    assert str(caught.value).endswith(f": {'x' * LIMIT}")
     assert caught.value.details["message"] == text
 
 
@@ -132,6 +154,31 @@ def test_a_device_without_a_transport_is_named_escaped(fake_adb: FakeAdbServer) 
     with pytest.raises(AdbError) as caught:
         device.pin_transport()
     assert str(caught.value).startswith(f"adb reported no transport id for {SHOWN}, so")
+
+
+def test_a_path_to_adb_is_shown_escaped(tmp_path: Path) -> None:
+    missing = tmp_path / "no\x1b[2J\nadb.exe"
+    with pytest.raises(ValueError, match="not an existing file") as caught:
+        find_adb(missing)
+    assert str(caught.value).endswith(r"no\x1b[2J\nadb.exe")
+    with pytest.raises(AdbVariableError) as by_variable:
+        find_adb(environ={"ADBWIRE_ADB": str(missing)})
+    assert "\x1b" not in str(by_variable.value)
+    assert by_variable.value.variable == "ADBWIRE_ADB"
+
+
+def test_the_name_of_a_tool_variable_is_shown_escaped(tmp_path: Path) -> None:
+    name = "TOOL\x1b[2J"
+    with pytest.raises(AdbVariableError) as caught:
+        find_adb(environ={name: str(tmp_path / "no-adb.exe")}, tool_variable=name)
+    assert str(caught.value).startswith(r"TOOL\x1b[2J: not an existing file")
+    assert caught.value.variable == name
+
+
+def test_a_name_that_is_not_on_path_is_shown_escaped() -> None:
+    with pytest.raises(ValueError, match="on PATH") as caught:
+        find_adb("no\x1b[2Jadb.exe", environ={"PATH": ""})
+    assert "\x1b" not in str(caught.value)
 
 
 def test_no_message_of_the_pin_holds_the_serial_as_it_came() -> None:

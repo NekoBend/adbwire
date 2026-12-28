@@ -36,6 +36,18 @@ def _escaped(text: str, limit: int = 200) -> str:
     return ascii(text[:limit])[1:-1]
 
 
+def _shown(text: str, limit: int = 1000) -> str:
+    """Return the first `limit` characters of `text` for the message of an error.
+
+    Characters that can be printed stay as they are. Every other one (controls,
+    line breaks, characters that change the direction of the text) is escaped,
+    since a message is often printed to a terminal.
+    """
+    return "".join(
+        char if char.isprintable() else ascii(char)[1:-1] for char in text[:limit]
+    )
+
+
 def _lines(text: str) -> list[str]:
     """Split shell output at line feeds only, dropping one CR at each line end."""
     return [line.removesuffix("\r") for line in text.split("\n")]

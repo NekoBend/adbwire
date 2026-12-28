@@ -771,7 +771,7 @@ def _push_content(
     an error's traceback keeps would stop the caller from closing or resizing
     the buffer behind it, and a copy would live as long as the error.
     """
-    frames: list[bytes] = []
+    frames: list[bytes] | None = None
     try:
         # type() and not isinstance(): an object may claim another class.
         if not issubclass(type(remote_path), str):
@@ -797,7 +797,7 @@ def _push_content(
             raise ValueError(msg)
         spec = f"{remote_path},{mode:d}".encode()
         done = b"DONE" + (mtime & 0xFFFFFFFF).to_bytes(4, "little")
-        frames.append(b"SEND" + len(spec).to_bytes(4, "little") + spec)
+        frames = [b"SEND" + len(spec).to_bytes(4, "little") + spec]
         if issubclass(type(data), memoryview):
             with memoryview(data) as given, _as_bytes(given) as view:
                 _add_data(frames, view)
@@ -807,7 +807,8 @@ def _push_content(
         return b"".join(frames)
     finally:
         del data
-        frames.clear()
+        if frames is not None:
+            frames.clear()
 
 
 def _read_length_prefixed(sock: socket.socket, request: str) -> bytes:

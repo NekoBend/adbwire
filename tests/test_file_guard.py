@@ -32,6 +32,39 @@ def _expect_blocked_attempts(blocked_attempts: list[str]) -> Iterator[None]:
     blocked_attempts.clear()
 
 
+@pytest.fixture(autouse=True)
+def _no_victim_exists(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Iterator[None]:
+    """Fail a test that aims a change at something that exists in the repository.
+
+    With a guard that no longer works, such a test would destroy it. Every path
+    of the repository that the guard judges passes one of these two functions.
+    """
+    existing: list[str] = []
+    root = tmp_path.resolve()
+
+    def watch(name: str) -> None:
+        judge = getattr(conftest, name)
+
+        def watched(path: Path, *rest: object) -> bool:
+            in_repository = path.is_relative_to(PROJECT)
+            if (
+                in_repository
+                and not path.is_relative_to(root)
+                and os.path.lexists(path)
+            ):
+                existing.append(str(path))
+            return judge(path, *rest)
+
+        monkeypatch.setattr(conftest, name, watched)
+
+    watch("_is_allowed_file_target")  # delete, rename, truncate
+    watch("_is_cache_path")  # open for writing
+    yield
+    assert existing == []
+
+
 @pytest.fixture
 def outside(tmp_path: Path) -> Path:
     """A path next to tmp_path, so outside the test's root (and never created)."""
@@ -260,7 +293,7 @@ def test_pycache_and_pytest_cache_are_blocked_outside_the_repository(outside):
 
 def test_only_exact_housekeeping_names_inside_the_repository_are_allowed():
     for place in (
-        PROJECT / "README.md",
+        PROJECT / "no-such-file.md",
         PROJECT / "src" / "adbwire" / "no-such-module.py",
         PROJECT / "not__pycache__" / "file",
         PROJECT / "__pycache__x" / "file",

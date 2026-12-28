@@ -20,7 +20,7 @@ Any way to make adbwire break a network, process or privacy rule that its docume
 - adbwire starts a program other than `adb start-server`, starts it through a shell, or starts it when an address was chosen or starting the server was turned off, or from a device object that has begun pinning.
 - An adb server that adbwire starts itself gets `ADB_SERVER_SOCKET`, `ANDROID_ADB_SERVER_ADDRESS` or `ANDROID_ADB_SERVER_PORT` from the environment, or does not get `ADB_MDNS=0`.
 - adbwire runs an adb that it found in a way the README rules out (the current folder searched implicitly, a relative `PATH` entry or SDK folder, a `.bat` or `.cmd` file on Windows).
-- A pinned device object sends a request other than the identity read to a device that it has not proven to be the pinned one, outside the three limits that the README names. The identity read counts too when it is sent in a case that the README does not describe.
+- A pinned device object that is used for one request at a time sends a request other than the identity read to a device that it has not proven to be the pinned one, outside the three limits that the README names. The identity read counts too when it is sent in a case that the README does not describe.
 - What a failed `adb start-server` printed (it can hold file paths and user names) appears in an error's message instead of only in its details.
 - adbwire sends a request to the device on its own that is not one of the reads it uses to list, describe, choose and prove a device.
 

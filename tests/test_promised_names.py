@@ -219,10 +219,12 @@ def test_each_name_used_through_a_device_is_on_its_class(owner: str, name: str) 
     assert name in vars(CLASSES[owner])
 
 
-def test_each_name_set_on_a_new_device_exists(fake_adb: FakeAdbServer) -> None:
+def test_each_name_used_through_a_device_can_be_read(fake_adb: FakeAdbServer) -> None:
     fake_adb.add_device(SERIAL)
     device = BarePin(adb_server=fake_adb.address, start_server=False)
     assert set(ON_A_DEVICE) - set(vars(device)) == set()
+    for name in (*ON_A_DEVICE, *(name for _, name in ON_THE_CLASS)):
+        getattr(device, name)
 
 
 def test_the_lists_are_sorted_and_apart() -> None:

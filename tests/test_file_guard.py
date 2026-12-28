@@ -166,7 +166,8 @@ def test_a_truncate_length_is_never_taken_for_a_dir_fd(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc")
 @pytest.mark.usefixtures("repository_elsewhere")
-def test_a_name_relative_to_an_outside_dir_fd_is_blocked(tmp_path):
+def test_a_name_relative_to_an_outside_dir_fd_is_blocked(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # judging against it would allow
     fd = os.open(tmp_path.parent, os.O_RDONLY)  # exists, outside tmp_path
     try:
         with pytest.raises(FileModificationBlockedError):
@@ -495,6 +496,7 @@ def test_a_rename_from_a_directory_outside_by_dir_fd_is_blocked(
 
 @needs_proc
 @needs_dir_fd
+@pytest.mark.usefixtures("repository_elsewhere")
 def test_a_rename_by_dir_fd_inside_is_allowed_from_any_current_directory(
     tmp_path, monkeypatch, blocked_attempts, directory_descriptors
 ):

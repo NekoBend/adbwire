@@ -3,35 +3,67 @@ a connection that the system reports as broken."""
 
 from __future__ import annotations
 
-import time
-from typing import TYPE_CHECKING
-
 import pytest
 
-from adbwire.adb import STREAM_RESET, AdbClient, ExecStream, ServerAddress
+from adbwire import adb
+from adbwire.adb import STREAM_RESET, ExecStream
 from adbwire.errors import AdbError
 
-if TYPE_CHECKING:
-    from .fake_adb_server import FakeAdbServer, Stream
 
-SERIAL = "emulator-5554"
+class _SlowSocket:
+    """A socket on a clock of its own: each part arrives `gap` seconds after the
+    one before, unless the socket's timeout ends first."""
+
+    def __init__(self, parts: list[bytes], gap: float) -> None:
+        self.parts = parts
+        self.gap = gap
+        self.now = 0.0
+        self.arrives = gap
+        self.timeout = 5.0
+
+    def perf_counter(self) -> float:
+        return self.now
+
+    def gettimeout(self) -> float:
+        return self.timeout
+
+    def settimeout(self, timeout: float) -> None:
+        self.timeout = timeout
+
+    def recv(self, _size: int) -> bytes:
+        if self.arrives > self.now + self.timeout:
+            self.now += self.timeout
+            raise TimeoutError
+        self.now = max(self.now, self.arrives)
+        self.arrives = self.now + self.gap
+        return self.parts.pop(0)
 
 
-def test_partial_reads_do_not_extend_a_read(fake_adb: FakeAdbServer) -> None:
-    def drip(stream: Stream) -> None:
-        for _ in range(60):  # a byte every 0.05 s, never a line feed
-            stream.send(b"x")
-            stream._stop.wait(0.05)
+def slow_stream(
+    monkeypatch: pytest.MonkeyPatch, parts: list[bytes]
+) -> tuple[_SlowSocket, ExecStream]:
+    sock = _SlowSocket(parts, gap=0.125)
+    monkeypatch.setattr(adb, "time", sock)
+    return sock, ExecStream(sock, "exec:x", 5.0)  # ty: ignore[invalid-argument-type]
 
-    fake_adb.add_device(SERIAL)
-    fake_adb.on_stream(SERIAL, "drip", drip)
-    host, port = fake_adb.address.removeprefix("tcp:").rsplit(":", 1)
-    client = AdbClient(ServerAddress(host, int(port)), timeout=5)
-    with client.open_exec(SERIAL, "drip") as stream:
-        started = time.perf_counter()
-        with pytest.raises(AdbError):
-            stream.read_line(timeout=0.4)
-        assert time.perf_counter() - started < 1.0
+
+def test_partial_reads_do_not_extend_a_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    sock, stream = slow_stream(monkeypatch, [b"a", b"b", b"c", b"d", b"\n"])
+    with pytest.raises(AdbError) as caught:
+        stream.read_line(timeout=0.5625)  # the line feed would come at 0.625
+    assert (caught.value.details["reason"], caught.value.details["stage"]) == (
+        "timeout",
+        "output",
+    )
+    assert sock.parts == [b"\n"]
+    assert sock.now == pytest.approx(0.5625)
+
+
+def test_a_line_in_parts_is_read_within_the_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, stream = slow_stream(monkeypatch, [b"a", b"b", b"c", b"d", b"\n"])
+    assert stream.read_line(timeout=0.75) == b"abcd"
 
 
 class _BrokenSocket:
@@ -83,3 +115,6 @@ def test_any_other_stream_error_keeps_no_reason() -> None:
     with pytest.raises(AdbError) as read:
         stream.read_line()
     assert "reason" not in read.value.details
+    with pytest.raises(AdbError) as write:
+        stream.send(b"x")
+    assert "reason" not in write.value.details

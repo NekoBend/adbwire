@@ -10,6 +10,9 @@ from adbwire.adb import STREAM_RESET, ExecStream
 from adbwire.errors import AdbError
 
 
+START = 100.0
+
+
 class _SlowSocket:
     """A socket on a clock of its own: each part arrives `gap` seconds after the
     one before, unless the socket's timeout ends first."""
@@ -17,8 +20,8 @@ class _SlowSocket:
     def __init__(self, parts: list[bytes], gap: float) -> None:
         self.parts = parts
         self.gap = gap
-        self.now = 0.0
-        self.arrives = gap
+        self.now = START  # not 0: a duration must not pass for a time
+        self.arrives = START + gap
         self.timeout = 5.0
 
     def perf_counter(self) -> float:
@@ -56,7 +59,10 @@ def test_partial_reads_do_not_extend_a_read(monkeypatch: pytest.MonkeyPatch) -> 
         "output",
     )
     assert sock.parts == [b"\n"]
-    assert sock.now == pytest.approx(0.5625)
+    assert sock.now - START == pytest.approx(0.5625)
+    # The stream goes on: its own timeout is back, and nothing read is lost.
+    assert sock.timeout == 5.0
+    assert stream.read_line() == b"abcd"
 
 
 def test_a_line_in_parts_is_read_within_the_time(

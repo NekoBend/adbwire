@@ -102,9 +102,13 @@ def test_a_connection_sends_small_requests_at_once(fake_adb: FakeAdbServer) -> N
 def test_a_connection_that_refuses_the_option_is_used(
     fake_adb: FakeAdbServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def refuse(*_args: object) -> None:
+    asked: list[tuple[object, ...]] = []
+
+    def refuse(_sock: object, *args: object) -> None:
+        asked.append(args)
         raise OSError(22, "invalid argument")
 
     monkeypatch.setattr(adb._Socket, "setsockopt", refuse, raising=False)
     host, port = fake_adb.address.removeprefix("tcp:").rsplit(":", 1)
     assert AdbClient(ServerAddress(host, int(port))).server_version() == 41
+    assert asked == [(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)]

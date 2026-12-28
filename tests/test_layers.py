@@ -341,6 +341,39 @@ def class_declared(path: Path, class_name: str) -> set[str]:
     raise AssertionError(f"{class_name} not found in {path}")
 
 
+def self_assigned(source: str, class_name: str) -> set[str]:
+    """Names that the class assigns on ``self`` in any of its methods."""
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.ClassDef) and node.name == class_name:
+            return {
+                n.attr
+                for n in ast.walk(node)
+                if isinstance(n, ast.Attribute)
+                and isinstance(n.ctx, ast.Store)
+                and isinstance(n.value, ast.Name)
+                and n.value.id == "self"
+            }
+    raise AssertionError(f"{class_name} not found")
+
+
+def test_every_form_of_assignment_to_self_is_found() -> None:
+    source = """
+class Example:
+    def method(self, other):
+        self.plain = self.read
+        self.annotated: int = 1
+        self.counted += 1
+        self.first, (self.second, *self.rest) = other
+        for self.each in other: pass
+        with other as self.opened: pass
+        other.elsewhere = self.called()
+"""
+    assert self_assigned(source, "Example") == {
+        *("plain", "annotated", "counted", "first", "second", "rest"),
+        *("each", "opened"),
+    }
+
+
 def test_the_pin_mixin_gives_a_device_only_read_device_names() -> None:
     public = {name for name in dir(_PinMixin) if not name.startswith("_")}
     assert public
@@ -367,6 +400,11 @@ def test_no_class_of_adbwire_defines_a_helper_name_of_the_tools() -> None:
         assert source is not None
         declared = DOWNSTREAM_HELPER_NAMES & class_declared(Path(source), cls.__name__)
         assert not declared, (cls.__name__, sorted(declared))
+        # An attribute of the instance hides a method of the same name.
+        assigned = self_assigned(Path(source).read_text(encoding="utf-8"), cls.__name__)
+        assert "_epoch" in assigned, cls.__name__
+        hidden = DOWNSTREAM_HELPER_NAMES & assigned
+        assert not hidden, (cls.__name__, sorted(hidden))
 
 
 def functions_of(cls: type) -> list[tuple[str, object]]:

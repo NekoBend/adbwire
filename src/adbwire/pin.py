@@ -21,7 +21,7 @@ from typing import Final
 
 # Imported at run time, not only for type checking, so that
 # typing.get_type_hints() resolves the annotations of the public API.
-from adbwire.adb import DeviceInfo  # noqa: TC001
+from adbwire.adb import MAX_SHORT_OUTPUT_BYTES, DeviceInfo
 from adbwire.errors import (
     AdbError,
     AdbServerUnavailableError,
@@ -29,6 +29,7 @@ from adbwire.errors import (
     DeviceNotFoundError,
     DeviceUnauthorizedError,
 )
+from adbwire.failure import _shown
 from adbwire.select import (
     _OPTIONAL_ERRORS,
     IDENTITY_COMMAND,
@@ -285,13 +286,13 @@ class _PinMixin(_DeviceState):
         return result
 
     def _time_up(self) -> DeviceNotFoundError:
-        msg = f"nothing was sent to {self.serial}: the time limit had passed"
+        msg = f"nothing was sent to {_shown(self.serial)}: the time limit had passed"
         details = {"serial": self.serial, "reason": SEND_STOPPED, "why": "time_limit"}
         return DeviceNotFoundError(msg, details=details)
 
     def _unproven(self) -> DeviceNotFoundError:
         msg = (
-            f"{self.serial} has to be proven again before an input"
+            f"{_shown(self.serial)} has to be proven again before an input"
             f" (transport {self._transport_id}); nothing was sent"
         )
         details = {"serial": self.serial, "reason": PIN_NOT_PROVEN}
@@ -386,7 +387,8 @@ class _PinMixin(_DeviceState):
     def _changed(
         self, why: str = "does not lead to that device any more"
     ) -> DeviceNotFoundError:
-        msg = f"the transport pinned for {self.serial} ({self._transport_id}) {why}"
+        shown = _shown(self.serial)
+        msg = f"the transport pinned for {shown} ({self._transport_id}) {why}"
         details = {"serial": self.serial, "reason": "device_changed"}
         return DeviceNotFoundError(msg, details=details)
 
@@ -443,7 +445,7 @@ class _PinMixin(_DeviceState):
             # swallowed there): the wait ends with that failure.
             raise self._broken_error()
         if stopped:
-            msg = f"the wait for {self.serial} to come back was stopped"
+            msg = f"the wait for {_shown(self.serial)} to come back was stopped"
             details = {"serial": self.serial, "reason": PIN_WAIT_STOPPED}
             raise self._fail(DeviceNotFoundError(msg, details=details))
 
@@ -550,7 +552,10 @@ class _PinMixin(_DeviceState):
         """
         try:
             raw = self._client.shell(
-                self.serial, IDENTITY_COMMAND, transport_id=transport
+                self.serial,
+                IDENTITY_COMMAND,
+                transport_id=transport,
+                _max_output=MAX_SHORT_OUTPUT_BYTES,
             )
         except (AdbServerUnavailableError, DeviceUnauthorizedError):
             raise  # no use waiting: the wait fails with it
@@ -565,7 +570,7 @@ class _PinMixin(_DeviceState):
         transport = self._info.transport_id
         if transport is None:
             msg = (
-                f"adb reported no transport id for {self.serial}, so the"
+                f"adb reported no transport id for {_shown(self.serial)}, so the"
                 " requests cannot be kept on the device that was chosen"
             )
             raise AdbError(msg, details={"serial": self.serial})
@@ -576,19 +581,22 @@ class _PinMixin(_DeviceState):
             and listed[0].state == READY_STATE
         ):
             msg = (
-                f"the transport chosen for {self.serial} ({transport}) does"
+                f"the transport chosen for {_shown(self.serial)} ({transport}) does"
                 " not lead to that device any more"
             )
             details = {"serial": self.serial, "reason": "device_changed"}
             raise DeviceNotFoundError(msg, details=details)
         found = _parse_identity(
             self._client.shell(
-                self.serial, IDENTITY_COMMAND, transport_id=transport
+                self.serial,
+                IDENTITY_COMMAND,
+                transport_id=transport,
+                _max_output=MAX_SHORT_OUTPUT_BYTES,
             ).decode("utf-8", errors="replace")
         )
         if found is None or not found.fingerprint:
             msg = (
-                f"the identity of {self.serial} (ro.build.fingerprint) could"
+                f"the identity of {_shown(self.serial)} (ro.build.fingerprint) could"
                 " not be read, so the device cannot be told apart later"
             )
             raise AdbError(msg, details={"serial": self.serial})
@@ -659,7 +667,7 @@ class _PinMixin(_DeviceState):
             # the one that is kept (raised below).
         finally:
             if not succeeded and self._broken is None:
-                msg = f"pinning {self.serial} did not finish"
+                msg = f"pinning {_shown(self.serial)} did not finish"
                 details = {"serial": self.serial, "reason": "device_changed"}
                 self._fail(DeviceNotFoundError(msg, details=details))
             # Only now: until the failure is kept, a request would go out by

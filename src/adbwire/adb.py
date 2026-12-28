@@ -793,10 +793,8 @@ def _push_content(
     """
     frames: list[bytes] | None = None
     try:
+        remote_path = _plain_text(remote_path, "remote_path")
         # type() and not isinstance(): an object may claim another class.
-        if not issubclass(type(remote_path), str):
-            msg = f"remote_path must be a string, not {type(remote_path).__name__}"
-            raise TypeError(msg)
         if not issubclass(type(data), (bytes, bytearray, memoryview)):
             # Checked here, not by the frames: empty text would send an empty file.
             msg = (
@@ -967,7 +965,7 @@ class ExecStream:
         it), by default the client's.
 
         Raises:
-            AdbError: The silence lasted longer than the timeout, the line is
+            AdbError: The line did not end within the timeout, it is
                 longer than `MAX_STREAM_LINE` bytes, or the connection broke.
         """
         wait = self._timeout if timeout is None else timeout
@@ -1043,6 +1041,7 @@ class AdbClient:
     answer.
 
     Raises:
+        TypeError: `start_server` is not a bool.
         ValueError: `adb_path` is not absolute, or on Windows not an ``.exe``
             file. A relative path would be resolved when adb is run, against
             PATH or the current directory of that moment, and Windows runs a

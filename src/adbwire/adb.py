@@ -1061,17 +1061,21 @@ class AdbClient:
     server's version and its device list it is also the time for the whole
     answer.
 
-    `start_timeout` is the most time, in seconds, that starting the server can
-    take: ``adb start-server`` and the wait for the server after it together.
-    None allows 30 seconds for the first and 5 for the second. When the server
-    does not come up, `AdbServerUnavailableError` has what adb printed in its
-    details, cut to `start_output_limit` characters.
+    `start_timeout` is the time, in seconds, for starting the server: for ``adb
+    start-server`` and the looks for the server after it together. An adb that
+    does not end in time is stopped; creating and stopping that process can
+    take a little longer. None gives adb 30 seconds and then looks for the
+    server for 5 more, where one look can take the client's timeout. When no
+    server comes up, the details of `AdbServerUnavailableError` have what adb
+    printed. `start_output_limit` is how many characters of it are kept, counted
+    before they are escaped.
 
     Raises:
-        TypeError: `start_server` is not a bool, or one of the two limits of the
-            start is no number.
-        ValueError: `start_timeout` is not between 0 and `MAX_START_TIMEOUT`,
-            or `start_output_limit` is negative.
+        TypeError: `start_server` is not a bool, `start_timeout` is neither a
+            number nor None, or `start_output_limit` is not an int. A bool is no
+            number here.
+        ValueError: `start_timeout` is not more than 0 and at most
+            `MAX_START_TIMEOUT`, or `start_output_limit` is negative.
         ValueError: `adb_path` is not absolute, or on Windows not an ``.exe``
             file. A relative path would be resolved when adb is run, against
             PATH or the current directory of that moment, and Windows runs a
@@ -1111,7 +1115,7 @@ class AdbClient:
         self._start_output_limit = start_output_limit
         # Set by `_run_start_server`: when the wait for the server ends (None:
         # `START_RETRY_SECONDS` after adb), and an ``adb start-server`` that
-        # ended with 0.
+        # ended with 0, which `_connect` takes at once.
         self._start_until: float | None = None
         self._start_without_server: _StartFailure | None = None
 
@@ -1410,11 +1414,11 @@ class AdbClient:
             _connect_sliced(
                 sock, address, self._timeout if timeout is None else timeout
             )
+            if timeout is not None:
+                sock.settimeout(self._timeout)
         except BaseException:
             sock.close()
             raise
-        if timeout is not None:
-            sock.settimeout(self._timeout)
         return sock
 
     def _connect(self, *, no_start: bool = False) -> _Socket:
@@ -1431,12 +1435,14 @@ class AdbClient:
         failure: _StartFailure | None = None
         if skipped is None:
             failure = self._run_start_server()
+            # Not kept on the client: it can hold paths and user names.
+            ended, self._start_without_server = self._start_without_server, None
             if failure is None:
                 sock = self._retry_open()
                 if sock is not None:
                     return sock
                 reason = "the adb server did not come up after start-server"
-                failure = self._start_without_server
+                failure = ended
             else:
                 if failure.exit_status is not None:
                     # Another program may have started the server meanwhile,
@@ -1537,11 +1543,11 @@ class AdbClient:
     def _open_after_start(self) -> _Socket:
         """`_open`, but not beyond the end of `start_timeout`, when one is set.
 
-        One look is always taken, also when adb used up all of the time.
+        One look is always taken; it waits for nothing when no time is left.
         """
         if self._start_until is None:
             return self._open()
-        left = max(self._start_until - time.monotonic(), 0.05)
+        left = max(self._start_until - time.monotonic(), 0.0)
         return self._open(min(left, self._timeout))
 
     def _retry_open(self) -> _Socket | None:
@@ -1552,6 +1558,10 @@ class AdbClient:
             try:
                 return self._open_after_start()
             except OSError:
-                if time.monotonic() >= deadline:
+                left = deadline - time.monotonic()
+                if left <= 0:
                     return None
-                time.sleep(START_RETRY_INTERVAL)
+                if self._start_until is None:
+                    time.sleep(START_RETRY_INTERVAL)
+                else:
+                    time.sleep(min(START_RETRY_INTERVAL, left))

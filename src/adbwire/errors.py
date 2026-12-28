@@ -73,10 +73,12 @@ class AdbwireError(Exception):
 class AdbServerUnavailableError(AdbwireError):
     """The adb server cannot be reached.
 
-    When adb was run to start it, `details` says more, for a person who looks
-    for the cause: ``start_exit_status`` is adb's exit status, 0 included, and
-    missing when adb did not end in time or could not be run; ``start_output``
-    is the start of what it printed, escaped, and missing when that is nothing.
+    When this request ran adb to start it, `details` says more, for a person who
+    looks for the cause: ``start_exit_status`` is adb's exit status, 0 included,
+    and missing when adb did not end in time or could not be run;
+    ``start_output`` is the start of what it printed, escaped, and missing when
+    nothing is left of that. A later request of the same client does not run adb
+    again and has neither.
     """
 
     code = "adb_server_unavailable"

@@ -34,6 +34,7 @@ class _World:
         self.given: list[object] = []
         self.looks: list[float | None] = []
         self.stderr = b"* daemon not running\n"
+        self.pauses: list[float] = []
 
     def monotonic(self) -> float:
         return self.now
@@ -42,6 +43,7 @@ class _World:
         return self.now
 
     def sleep(self, seconds: float) -> None:
+        self.pauses.append(seconds)
         self.now += seconds
 
     def run(
@@ -83,18 +85,21 @@ def test_without_a_limit_adb_has_30_seconds_and_the_server_5(
     world = _World(takes=29)
     ask(monkeypatch, tmp_path, world)
     assert world.given == [30]
-    assert world.now - 1000 == pytest.approx(34, abs=0.2)
+    assert world.now - 1000 == pytest.approx(34, abs=0.11)  # one pause more
+    assert set(world.pauses) == {adb.START_RETRY_INTERVAL}
     assert set(world.looks) == {None}
 
 
-@pytest.mark.parametrize("takes", [0, 7, 19.9])
+@pytest.mark.parametrize("takes", [0, 7, 19.9, 19.96])
 def test_one_limit_covers_adb_and_the_wait_for_the_server(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, takes: float
 ) -> None:
     world = _World(takes)
     ask(monkeypatch, tmp_path, world, start_timeout=20)
     assert world.given == [20]
-    assert world.now - 1000 == pytest.approx(20, abs=0.2)
+    assert world.now - 1000 == pytest.approx(20, abs=1e-6)
+    assert max(world.pauses) <= adb.START_RETRY_INTERVAL
+    assert world.looks[-1] == pytest.approx(0, abs=1e-6)  # one at the very end
 
 
 def test_a_look_for_the_server_does_not_outlast_the_limit(
@@ -103,7 +108,7 @@ def test_a_look_for_the_server_does_not_outlast_the_limit(
     world = _World(takes=1, look=8)
     ask(monkeypatch, tmp_path, world, start_timeout=5)
     # The first look, before the start, has the client's timeout.
-    assert world.now - 1000 == pytest.approx(8 + 5, abs=0.2)
+    assert world.now - 1000 == pytest.approx(8 + 5, abs=1e-6)
 
 
 @pytest.mark.parametrize("takes", [5, 6])
@@ -114,7 +119,7 @@ def test_an_adb_that_uses_up_the_limit(
     ask(monkeypatch, tmp_path, world, start_timeout=5)
     # One more look when adb ended, none when it was stopped.
     assert len(world.looks) == (2 if takes == 5 else 1)
-    assert world.now - 1000 == pytest.approx(8 + 5, abs=0.2)
+    assert world.now - 1000 == pytest.approx(8 + 5, abs=1e-6)
 
 
 def test_an_adb_that_ends_well_without_a_server_is_described(
@@ -168,3 +173,83 @@ def test_a_wrong_limit_is_refused_when_the_client_is_made(
 ) -> None:
     with pytest.raises(error, match=name):
         AdbClient(DEFAULT_SERVER, **{name: value})  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize("status", [0, 1])
+def test_a_server_that_comes_up_is_used_with_the_timeout_of_the_client(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: int
+) -> None:
+    world = _World(takes=3, status=status)
+    monkeypatch.setattr(adb, "time", world)
+    monkeypatch.setattr(adb.subprocess, "run", world.run)
+    monkeypatch.setattr(adb, "start_blocked_by_environment", lambda: False)
+    given: list[float] = []
+
+    class _Sock:
+        timeout: float | None = None
+        closed = False
+
+        def settimeout(self, timeout: float) -> None:
+            self.timeout = timeout
+
+        def setsockopt(self, *_args: object) -> None:
+            return None
+
+        def close(self) -> None:
+            self.closed = True
+
+    def connect(sock: _Sock, _address: object, timeout: float) -> None:
+        given.append(timeout)
+        sock.settimeout(timeout)
+        if len(given) == 1:
+            raise ConnectionRefusedError
+
+    monkeypatch.setattr(adb, "_new_socket", lambda _family: _Sock())
+    monkeypatch.setattr(adb, "_connect_sliced", connect)
+    client = AdbClient(
+        DEFAULT_SERVER, adb_path=tmp_path / ADB_NAME, timeout=9, start_timeout=5
+    )
+    sock = client._connect()
+    assert given == [9, pytest.approx(2)]  # what is left of the 5 seconds
+    assert isinstance(sock, _Sock)
+    assert (sock.timeout, sock.closed) == (9, False)
+    assert "daemon" not in repr(vars(client))  # what adb printed is not kept
+
+
+def test_a_second_request_after_a_failed_start_runs_no_adb(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    world = _World(takes=1)
+    monkeypatch.setattr(adb, "time", world)
+    monkeypatch.setattr(adb.subprocess, "run", world.run)
+    monkeypatch.setattr(adb, "start_blocked_by_environment", lambda: False)
+    client = AdbClient(DEFAULT_SERVER, adb_path=tmp_path / ADB_NAME)
+    monkeypatch.setattr(client, "_open", world.open)
+    with pytest.raises(AdbServerUnavailableError) as first:
+        client.devices()
+    with pytest.raises(AdbServerUnavailableError) as second:
+        client.devices()
+    assert "start_output" in first.value.details
+    assert not {"start_output", "start_exit_status"} & set(second.value.details)
+    assert len(world.given) == 1
+
+
+@pytest.mark.parametrize(
+    ("stderr", "stdout", "kept"),
+    [(None, None, None), (None, b"out", "out"), (b"err", None, "err")],
+)
+def test_an_adb_that_was_stopped_may_have_printed_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    stderr: bytes | None,
+    stdout: bytes | None,
+    kept: str | None,
+) -> None:
+    world = _World(takes=99)
+
+    def stopped(args: list[str], **_kwargs: object) -> None:
+        raise subprocess.TimeoutExpired(args, 30, stdout, stderr)
+
+    monkeypatch.setattr(world, "run", stopped)
+    error = ask(monkeypatch, tmp_path, world)
+    assert error.details.get("start_output") == kept

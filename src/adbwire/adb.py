@@ -35,7 +35,7 @@ from adbwire.errors import (
     DeviceOfflineError,
     DeviceUnauthorizedError,
 )
-from adbwire.failure import _escaped
+from adbwire.failure import _escaped, _shown
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -56,6 +56,9 @@ __all__ = [
 
 DEFAULT_PORT: Final = 5037
 MAX_OUTPUT_BYTES: Final = 64 * 1024 * 1024
+# The most output of a command whose answer is a few short lines (a property,
+# the identity of a device).
+MAX_SHORT_OUTPUT_BYTES: Final = 64 * 1024
 START_SERVER_TIMEOUT: Final = 30.0
 # How long to keep retrying the connection after `adb start-server`.
 START_RETRY_SECONDS: Final = 5.0
@@ -141,7 +144,9 @@ def adb_variables(tool_variable: str | None = None) -> tuple[str, ...]:
 
 def _adb_not_found_hint(tool_variable: str | None) -> str:
     """The hint of a server that was not started because adb is not found."""
-    return _START_HINTS["adb_not_found"] + " or ".join(adb_variables(tool_variable))
+    return _START_HINTS["adb_not_found"] + " or ".join(
+        _shown(name) for name in adb_variables(tool_variable)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,11 +361,11 @@ def _named_adb(value: str | os.PathLike[str], source: str, path_value: str) -> P
     if text and not os.path.dirname(text):  # noqa: PTH120 - Path("./adb") is "adb"
         return _adb_on_path(text, source, path_value)
     if not _is_file(path):
-        msg = f"{source}: not an existing file: {path}"
+        msg = f"{source}: not an existing file: {_shown(str(path))}"
         raise ValueError(msg)
     _check_windows_name(path, source)
     if not os.access(path, os.X_OK):
-        msg = f"{source}: not an executable file: {path}"
+        msg = f"{source}: not an executable file: {_shown(str(path))}"
         raise ValueError(msg)
     return path.absolute()
 
@@ -375,7 +380,7 @@ def _adb_on_path(name: str, source: str, path_value: str) -> Path:
     if found is None:
         msg = (
             f"{source}: no executable {name!r} on PATH (a file in the current"
-            f" directory is written with its directory, as in ./{name})"
+            f" directory is written with its directory, as in ./{_shown(name)})"
         )
         raise ValueError(msg)
     return found
@@ -389,7 +394,7 @@ def _check_windows_name(path: Path, source: str) -> None:
     directory first.
     """
     if sys.platform == "win32" and path.suffix.lower() != ".exe":
-        msg = f"{source}: on Windows adb must be an .exe file: {path}"
+        msg = f"{source}: on Windows adb must be an .exe file: {_shown(str(path))}"
         raise ValueError(msg)
 
 
@@ -462,7 +467,7 @@ def find_adb(
     for variable in adb_variables(tool_variable):
         if configured := env.get(variable):
             with _read_from(variable):
-                return _named_adb(configured, variable, path_value)
+                return _named_adb(configured, _shown(variable), path_value)
     name = "adb.exe" if sys.platform == "win32" else "adb"
     if on_path := _search_path(path_value, name):
         return on_path
@@ -682,43 +687,44 @@ def _request_details(request: str | None) -> dict[str, object] | None:
 
 def _read_exact(sock: socket.socket, size: int, request: str | None = None) -> bytes:
     """Read exactly `size` bytes or raise `AdbError` (carrying `request`)."""
-    chunks: list[bytes] = []
-    remaining = size
+    answer = bytearray()
     try:
-        while remaining:
-            chunk = _recv(sock, remaining)
+        while len(answer) < size:
+            chunk = _recv(sock, size - len(answer))
             if not chunk:
                 msg = "adb server closed the connection before the response ended"
                 raise AdbError(msg, details=_request_details(request))
-            chunks.append(chunk)
-            remaining -= len(chunk)
+            answer += chunk
     except TimeoutError as exc:
         message = "timed out waiting for the adb server"
         raise _timeout_error(message, sock, request) from exc
     except OSError as exc:
         msg = f"connection to the adb server failed: {exc}"
         raise AdbError(msg, details=_request_details(request)) from exc
-    return b"".join(chunks)
+    return bytes(answer)
 
 
-def _read_to_eof(sock: socket.socket, request: str) -> bytes:
-    """Read until the server closes the connection, bounded by the size limit."""
-    chunks: list[bytes] = []
-    total = 0
+def _read_to_eof(sock: socket.socket, request: str, limit: int | None = None) -> bytes:
+    """Read until the server closes the connection, at most `limit` bytes
+    (`MAX_OUTPUT_BYTES` when None)."""
+    limit = MAX_OUTPUT_BYTES if limit is None else limit
+    # One buffer: a list of pieces costs far more than its bytes when each
+    # piece is small.
+    output = bytearray()
     try:
-        while chunk := _recv(sock, 65536):
-            total += len(chunk)
-            if total > MAX_OUTPUT_BYTES:
-                msg = f"output from the device is larger than {MAX_OUTPUT_BYTES} bytes"
+        # One byte over the limit is enough to see that there is more.
+        while chunk := _recv(sock, min(65536, limit - len(output) + 1)):
+            if len(output) + len(chunk) > limit:
+                msg = f"output from the device is larger than {limit} bytes"
                 raise AdbError(msg, details={"request": request})
-            chunks.append(chunk)
+            output += chunk
     except TimeoutError as exc:
         message = "timed out reading output from the adb server"
         raise _timeout_error(message, sock, request, stage="output") from exc
     except OSError as exc:
         msg = f"connection to the adb server failed: {exc}"
         raise AdbError(msg, details={"request": request}) from exc
-    return b"".join(chunks)
+    return bytes(output)
 
 
 def _read_length_prefixed(sock: socket.socket, request: str) -> bytes:
@@ -765,7 +771,7 @@ def _send_request(sock: socket.socket, request: str) -> str | None:
 
 def _fail(request: str, message: str) -> AdbError:
     return AdbError(
-        f"adb server refused the request: {message}",
+        f"adb server refused the request: {_shown(message)}",
         details={"request": request, "message": message},
     )
 
@@ -979,6 +985,7 @@ class AdbClient:
         transport_id: int | None = None,
         _before_send: Callable[[], None] | None = None,
         _no_start: bool = False,
+        _max_output: int | None = None,
     ) -> bytes:
         """Run `command` on the device with the ``shell:`` service.
 
@@ -992,6 +999,8 @@ class AdbClient:
         before the service request is written, and stops the request by
         raising. `_no_start`, also uiprobe's own, refuses to start an adb
         server for this request (``start_skipped`` ``in_launch``).
+        `_max_output`, uiprobe's own too, is the most output taken, instead of
+        `MAX_OUTPUT_BYTES`.
         """
         return self._device_service(
             serial,
@@ -1000,6 +1009,7 @@ class AdbClient:
             transport_id,
             _before_send,
             no_start=_no_start,
+            max_output=_max_output,
         )
 
     def exec_out(
@@ -1063,8 +1073,8 @@ class AdbClient:
         the sync service is requested.
 
         Raises:
-            AdbError: The device refused the file (the message is the
-                device's), or the protocol broke.
+            AdbError: The device refused the file (``details["message"]`` is
+                the device's text), or the protocol broke.
         """
         request = "sync:"
         if (
@@ -1106,8 +1116,9 @@ class AdbClient:
                     msg = "adb server sent an invalid sync failure"
                     raise AdbError(msg, details={"request": request})
                 message = _read_exact(sock, size, request).decode("utf-8", "replace")
+                shown = _shown(message)
                 raise AdbError(
-                    f"the device refused the file: {message}",
+                    f"the device refused the file: {shown}",
                     details={"request": request, "message": message},
                 )
             msg = "adb server sent an unknown sync status"
@@ -1167,6 +1178,7 @@ class AdbClient:
         before_send: Callable[[], None] | None = None,
         *,
         no_start: bool = False,
+        max_output: int | None = None,
     ) -> bytes:
         # A wrong argument is refused before the server is contacted: an error
         # after the request would look as if nothing had been sent.
@@ -1186,7 +1198,7 @@ class AdbClient:
                 raise _fail(service, message)
             if read_timeout is not None:
                 sock.settimeout(read_timeout)
-            return _read_to_eof(sock, service)
+            return _read_to_eof(sock, service, max_output)
 
     def _check_timeout(self, timeout: float) -> None:
         """Raise what ``settimeout(timeout)`` raises, without a connection.

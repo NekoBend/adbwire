@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Final, NamedTuple
 
 from adbwire.adb import (
+    MAX_SHORT_OUTPUT_BYTES,
     AdbClient,
     DeviceInfo,
     ascii_int,
@@ -30,6 +31,7 @@ from adbwire.errors import (
     DeviceUnauthorizedError,
     MultipleDevicesError,
 )
+from adbwire.failure import _shown
 
 READY_STATE: Final = "device"
 
@@ -128,7 +130,7 @@ def _select_requested(candidates: Sequence[DeviceInfo], serial: str) -> DeviceIn
             return candidate
         raise _state_error(
             candidate.state,
-            f"device {serial!r} is {candidate.state}",
+            f"device {serial!r} is {_shown(candidate.state)}",
             {"serial": serial, "state": candidate.state},
         )
     raise DeviceNotFoundError(
@@ -177,7 +179,7 @@ def select_device(
     raise _state_error(
         "unauthorized" if "unauthorized" in states else "",
         "no device is ready: "
-        + ", ".join(f"{c.serial} is {c.state}" for c in candidates),
+        + ", ".join(f"{_shown(c.serial)} is {_shown(c.state)}" for c in candidates),
         {"devices": _brief(candidates)},
     )
 
@@ -252,7 +254,9 @@ class DeviceDetails:
 def _getprop(client: AdbClient, serial: str, name: str) -> str | None:
     """Return a device property, or None when it cannot be read."""
     try:
-        raw = client.shell(serial, quote_args("getprop", name))
+        raw = client.shell(
+            serial, quote_args("getprop", name), _max_output=MAX_SHORT_OUTPUT_BYTES
+        )
     except AdbwireError:
         return None
     return raw.decode("utf-8", errors="replace").strip()
@@ -289,7 +293,8 @@ def device_details(
 
 def _parse_identity(text: str) -> DeviceIdentity | None:
     """Read the answer to `IDENTITY_COMMAND`; None unless it has four lines."""
-    lines = text.split("\n")
+    # At most one part more than wanted: what follows is not split.
+    lines = text.split("\n", len(DeviceIdentity._fields))
     if lines and lines[-1] == "":
         lines.pop()
     if len(lines) != len(DeviceIdentity._fields):

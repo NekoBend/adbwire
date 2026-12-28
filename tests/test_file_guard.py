@@ -68,8 +68,12 @@ def _no_victim_exists(
 
 
 @pytest.fixture
-def outside(tmp_path: Path) -> Path:
-    """A path next to tmp_path, so outside the test's root (and never created)."""
+def outside(repository_elsewhere: None, tmp_path: Path) -> Path:  # noqa: ARG001
+    """A path next to tmp_path, so outside the test's root (and never created).
+
+    With the real repository it could be under a cache folder, where the guard
+    allows changes (``--basetemp=.pytest_cache/tmp``).
+    """
     return tmp_path.parent / f"{tmp_path.name}-outside"
 
 
@@ -131,12 +135,14 @@ def test_rmdir_and_truncate_outside_tmp_path_are_blocked(outside):
         os.truncate(outside / "file", 0)
 
 
+@pytest.mark.usefixtures("repository_elsewhere")
 def test_a_relative_path_is_judged_where_it_points(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path.parent)
     with pytest.raises(FileModificationBlockedError):
         os.remove("not-in-tmp-path")  # noqa: PTH107
 
 
+@pytest.mark.usefixtures("repository_elsewhere")
 def test_a_relative_truncate_is_judged_too(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path.parent)
     with pytest.raises(FileModificationBlockedError):
@@ -144,6 +150,7 @@ def test_a_relative_truncate_is_judged_too(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc")
+@pytest.mark.usefixtures("repository_elsewhere")
 def test_a_truncate_length_is_never_taken_for_a_dir_fd(tmp_path, monkeypatch):
     # The length of os.truncate is its second argument. Here it equals a valid
     # descriptor of a directory under tmp_path; the name itself is relative to
@@ -158,7 +165,9 @@ def test_a_truncate_length_is_never_taken_for_a_dir_fd(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc")
-def test_a_name_relative_to_an_outside_dir_fd_is_blocked(tmp_path):
+@pytest.mark.usefixtures("repository_elsewhere")
+def test_a_name_relative_to_an_outside_dir_fd_is_blocked(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # judging against it would allow
     fd = os.open(tmp_path.parent, os.O_RDONLY)  # exists, outside tmp_path
     try:
         with pytest.raises(FileModificationBlockedError):
@@ -460,6 +469,7 @@ def test_capfd_works_without_o_tmpfile(capfd, blocked_attempts):
 
 @needs_proc
 @needs_dir_fd
+@pytest.mark.usefixtures("repository_elsewhere")
 def test_a_rename_into_a_directory_outside_by_dir_fd_is_blocked(
     tmp_path, monkeypatch, directory_descriptors
 ):
@@ -473,6 +483,7 @@ def test_a_rename_into_a_directory_outside_by_dir_fd_is_blocked(
 
 @needs_proc
 @needs_dir_fd
+@pytest.mark.usefixtures("repository_elsewhere")
 def test_a_rename_from_a_directory_outside_by_dir_fd_is_blocked(
     tmp_path, monkeypatch, directory_descriptors
 ):
@@ -485,6 +496,7 @@ def test_a_rename_from_a_directory_outside_by_dir_fd_is_blocked(
 
 @needs_proc
 @needs_dir_fd
+@pytest.mark.usefixtures("repository_elsewhere")
 def test_a_rename_by_dir_fd_inside_is_allowed_from_any_current_directory(
     tmp_path, monkeypatch, blocked_attempts, directory_descriptors
 ):
@@ -577,6 +589,7 @@ def test_truncating_a_descriptor_of_a_file_inside_is_allowed(
 
 @needs_fd_truncate
 @not_on_windows
+@pytest.mark.usefixtures("repository_elsewhere")
 def test_truncating_a_descriptor_that_points_outside_is_blocked(
     tmp_path, directory_descriptors
 ):

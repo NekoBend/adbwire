@@ -258,8 +258,8 @@ class _Socket(socket.socket):
     """A socket whose reads can have an end in time besides their timeout.
 
     The timeout is the silence allowed, so an answer that comes in small pieces
-    can take any time. `until`, a reading of `time.perf_counter`, ends all
-    reads together (see `_recv`).
+    can take any time. `until`, a reading of `time.perf_counter`, ends the
+    waiting of all reads together (see `_recv`).
     """
 
     until: float | None = None
@@ -615,9 +615,14 @@ def _recv(sock: socket.socket, size: int) -> bytes:
 
     The timeout is the one `sock` has: the silence allowed before data arrives.
     It is measured from the call, so each call (that is, each arrival of data)
-    starts it again. When `sock` has a time `until`, no read lasts longer than
-    that either. `TimeoutError` is raised once the time has passed, and `sock`
-    has its own timeout again whatever happens.
+    starts it again. When `sock` has a time `until`, no read waits beyond that
+    either. `TimeoutError` is raised once the time has passed, and `sock` has
+    its own timeout again whatever happens. With a timeout of 0 nothing is
+    waited for, so `until` does not count.
+
+    What has arrived is returned also when the time passed meanwhile: that
+    happens when this process was paused (a host waking from sleep), and the
+    next read ends. `_connect_sliced` does the same.
     """
     timeout = sock.gettimeout()
     if timeout is not None and timeout <= 0:
@@ -1121,7 +1126,8 @@ class AdbClient:
         server for this request (``start_skipped`` ``in_launch``).
         `_max_output`, uiprobe's own too, is for a command that answers with a
         few short lines: the most output taken, instead of `MAX_OUTPUT_BYTES`,
-        and the client's timeout then counts for the whole request.
+        and the client's timeout then counts for the whole request. It is not
+        for use together with `timeout`.
         """
         return self._device_service(
             serial,

@@ -60,7 +60,7 @@ An empty `ANDROID_SERIAL` counts as unset. With no serial requested, no ready de
 
 Failures passed to the caller raise a subclass of `adbwire.errors.AdbwireError`, whose `code` is a fixed string such as `device_not_found` or `adb_server_unavailable`. Reads of optional properties for `device_details()` can fail without failing the listing; the value is then `None`.
 
-A timeout is the longest silence allowed while an answer is read, so the output of a command can take longer as long as some of it keeps coming. The answers that adbwire reads for itself are short, and for these the client's timeout (10 seconds unless you choose another) is the limit for the whole answer: the server's version, the device list, the properties for `device_details()` and the identity of a device. A property or an identity over 64 KiB counts as unreadable.
+A timeout of `shell`, `exec_out` or `push` is the longest silence allowed while an answer is read, so the output of a command can take longer as long as some of it keeps coming. For `open_exec` it is the time for one line. The answers that adbwire reads for itself are short, and for these the client's timeout (10 seconds unless you choose another) is the limit for the whole answer: the server's version, the device list, the properties for `device_details()` and the identity of a device. A property or an identity over 64 KiB counts as unreadable.
 
 A malformed address, or an `adb` argument that names no usable file, is a `ValueError` and not an `AdbwireError`. When adbwire read the value from an environment variable, the error is `AdbVariableError`, a `ValueError` with the variable's name in `variable`.
 

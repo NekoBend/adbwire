@@ -685,23 +685,21 @@ def _request_details(request: str | None) -> dict[str, object] | None:
 
 def _read_exact(sock: socket.socket, size: int, request: str | None = None) -> bytes:
     """Read exactly `size` bytes or raise `AdbError` (carrying `request`)."""
-    chunks: list[bytes] = []
-    remaining = size
+    answer = bytearray()
     try:
-        while remaining:
-            chunk = _recv(sock, remaining)
+        while len(answer) < size:
+            chunk = _recv(sock, size - len(answer))
             if not chunk:
                 msg = "adb server closed the connection before the response ended"
                 raise AdbError(msg, details=_request_details(request))
-            chunks.append(chunk)
-            remaining -= len(chunk)
+            answer += chunk
     except TimeoutError as exc:
         message = "timed out waiting for the adb server"
         raise _timeout_error(message, sock, request) from exc
     except OSError as exc:
         msg = f"connection to the adb server failed: {exc}"
         raise AdbError(msg, details=_request_details(request)) from exc
-    return b"".join(chunks)
+    return bytes(answer)
 
 
 def _read_to_eof(sock: socket.socket, request: str, limit: int | None = None) -> bytes:
@@ -712,7 +710,8 @@ def _read_to_eof(sock: socket.socket, request: str, limit: int | None = None) ->
     # piece is small.
     output = bytearray()
     try:
-        while chunk := _recv(sock, 65536):
+        # One byte over the limit is enough to see that there is more.
+        while chunk := _recv(sock, min(65536, limit - len(output) + 1)):
             if len(output) + len(chunk) > limit:
                 msg = f"output from the device is larger than {limit} bytes"
                 raise AdbError(msg, details={"request": request})

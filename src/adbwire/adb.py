@@ -750,22 +750,58 @@ def _as_bytes(view: memoryview) -> memoryview:
         return memoryview(view.tobytes())
 
 
-def _file_frames(
-    spec: bytes, data: bytes | bytearray | memoryview, mtime: int
-) -> bytes:
-    """What the sync service is sent for one file.
+def _data_frames(data: bytes | bytearray | memoryview) -> list[bytes]:
+    """The content of a file in the pieces that the sync service takes."""
+    frames: list[bytes] = []
+    for start in range(0, len(data), SYNC_CHUNK):
+        piece = data[start : start + SYNC_CHUNK]
+        frames.append(b"DATA" + len(piece).to_bytes(4, "little") + piece)
+    return frames
 
-    Every view of `data` made here is released, also when this raises: a view
-    kept by the traceback of an error would stop the caller from closing or
-    resizing the buffer behind `data`.
+
+def _push_content(
+    remote_path: str, data: bytes | bytearray | memoryview, mode: int, mtime: int
+) -> bytes:
+    """Check the arguments of a push and return all that is sent for it.
+
+    Nothing of `data` is left in this frame when it raises: a view of it that
+    an error's traceback keeps would stop the caller from closing or resizing
+    the buffer behind it.
     """
-    frames = [b"SEND" + len(spec).to_bytes(4, "little") + spec]
-    with memoryview(data) as given, _as_bytes(given) as view:
-        for start in range(0, len(view), SYNC_CHUNK):
-            with view[start : start + SYNC_CHUNK] as piece:
-                frames.append(b"DATA" + len(piece).to_bytes(4, "little") + piece)
-    frames.append(b"DONE" + (mtime & 0xFFFFFFFF).to_bytes(4, "little"))
-    return b"".join(frames)
+    try:
+        # type() and not isinstance(): an object may claim another class.
+        if not issubclass(type(remote_path), str):
+            msg = f"remote_path must be a string, not {type(remote_path).__name__}"
+            raise TypeError(msg)
+        if not issubclass(type(data), (bytes, bytearray, memoryview)):
+            # Checked here, not by the frames: empty text would send an empty file.
+            msg = (
+                "data must be bytes, bytearray or memoryview,"
+                f" not {type(data).__name__}"
+            )
+            raise TypeError(msg)
+        if (
+            not remote_path.startswith("/")
+            or any(char in remote_path for char in ",\n\0")
+            or len(remote_path.encode("utf-8")) > MAX_REMOTE_PATH
+        ):
+            shown = ascii(remote_path[:80])
+            msg = (
+                f"not a device file path: {shown} (it must start with /, have no"
+                f" comma, line feed or NUL, and be at most {MAX_REMOTE_PATH} bytes)"
+            )
+            raise ValueError(msg)
+        spec = f"{remote_path},{mode:d}".encode()
+        done = b"DONE" + (mtime & 0xFFFFFFFF).to_bytes(4, "little")
+        if issubclass(type(data), memoryview):
+            with memoryview(data) as given, _as_bytes(given) as view:
+                frames = _data_frames(view)
+        else:
+            frames = _data_frames(data)
+        send = b"SEND" + len(spec).to_bytes(4, "little") + spec
+        return b"".join([send, *frames, done])
+    finally:
+        del data
 
 
 def _read_length_prefixed(sock: socket.socket, request: str) -> bytes:
@@ -1118,31 +1154,11 @@ class AdbClient:
                 the device's text), or the protocol broke.
         """
         request = "sync:"
-        # type() and not isinstance(): an object may claim another class.
-        if not issubclass(type(remote_path), str):
-            msg = f"remote_path must be a string, not {type(remote_path).__name__}"
-            raise TypeError(msg)
-        if not issubclass(type(data), (bytes, bytearray, memoryview)):
-            # Checked here, not by the frames: empty text would send an empty file.
-            msg = (
-                "data must be bytes, bytearray or memoryview,"
-                f" not {type(data).__name__}"
-            )
-            raise TypeError(msg)
-        if (
-            not remote_path.startswith("/")
-            or any(char in remote_path for char in ",\n\0")
-            or len(remote_path.encode("utf-8")) > MAX_REMOTE_PATH
-        ):
-            shown = ascii(remote_path[:80])
-            msg = (
-                f"not a device file path: {shown} (it must start with /, have no"
-                f" comma, line feed or NUL, and be at most {MAX_REMOTE_PATH} bytes)"
-            )
-            raise ValueError(msg)
-        spec = f"{remote_path},{mode:d}".encode()
-        # Built before connecting: a time of a wrong type sends nothing.
-        content = _file_frames(spec, data, mtime)
+        # Built before connecting: a wrong argument sends nothing.
+        try:
+            content = _push_content(remote_path, data, mode, mtime)
+        finally:
+            del data  # see `_push_content`
         with self._open_service(serial, request, transport_id, _before_send) as sock:
             try:
                 sock.sendall(content)

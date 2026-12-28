@@ -355,13 +355,48 @@ def test_a_refused_push_keeps_no_hold_of_the_data(server, size):
     data.append(1)  # BufferError while something holds a view of it
 
 
-def test_a_push_that_is_refused_here_keeps_no_hold_of_the_data(server):
-    data = bytearray(b"abc")
-    with pytest.raises(TypeError) as caught:
-        client_for(server).push(SERIAL, PATH, data, mtime="1")  # ty: ignore[invalid-argument-type]
-    data.append(1)
-    assert caught.type is TypeError
-    assert server.requests == []
+@pytest.mark.parametrize(
+    ("path", "more"),
+    [
+        (PATH, {}),
+        (PATH, {"mtime": "1"}),
+        (PATH, {"mode": "1"}),
+        ("relative", {}),
+        (None, {}),
+    ],
+    ids=["by_the_device", "mtime", "mode", "path", "path_type"],
+)
+def test_a_refused_push_keeps_no_hold_of_a_view_made_for_it(server, path, more):
+    server.fail_pushes("Read-only file system")
+    client = client_for(server)
+    source = io.BytesIO(b"header" + b"x" * SYNC_CHUNK)
+    caught: list[Exception] = []
+    with source:
+        with source.getbuffer() as view:
+            try:
+                client.push(SERIAL, path, view[6:], **more)
+            except (AdbError, TypeError, ValueError) as error:
+                caught.append(error)  # with its traceback
+        source.write(b"longer than before" * SYNC_CHUNK)  # resizes the buffer
+    assert len(caught) == 1
+
+
+class _Part(bytes):
+    """Three bytes of a longer store, as a bytes subclass may show itself."""
+
+    def __len__(self) -> int:
+        return 3
+
+    def __getitem__(self, key):
+        return bytes(self)[:3][key]
+
+    def __bytes__(self) -> bytes:
+        return b"abc"
+
+
+def test_a_bytes_subclass_is_sent_as_it_shows_itself(server):
+    client_for(server).push(SERIAL, PATH, _Part(b"abc-and-more"))
+    assert [(p.data, p.chunks) for p in server.pushes] == [(b"abc", (3,))]
 
 
 def test_the_view_of_the_caller_stays_usable(server):

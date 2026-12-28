@@ -62,6 +62,8 @@ MAX_SHORT_OUTPUT_BYTES: Final = 64 * 1024
 START_SERVER_TIMEOUT: Final = 30.0
 # How long to keep retrying the connection after `adb start-server`.
 START_RETRY_SECONDS: Final = 5.0
+# The longest `start_timeout`: an hour.
+MAX_START_TIMEOUT: Final = 3600.0
 START_RETRY_INTERVAL: Final = 0.1
 # The most characters of adb's output kept when `adb start-server` fails.
 START_OUTPUT_LIMIT: Final = 200
@@ -1022,6 +1024,25 @@ class _StartFailure(NamedTuple):
     output: str = ""
 
 
+def _check_start_limits(timeout: object, output_limit: object) -> None:
+    if timeout is not None:
+        if isinstance(timeout, bool) or not isinstance(timeout, int | float):
+            msg = f"start_timeout must be a number, not {type(timeout).__name__}"
+            raise TypeError(msg)
+        if not 0 < timeout <= MAX_START_TIMEOUT:
+            msg = (
+                f"start_timeout must be more than 0 and at most"
+                f" {MAX_START_TIMEOUT:g} seconds, not {timeout!r}"
+            )
+            raise ValueError(msg)
+    if isinstance(output_limit, bool) or not isinstance(output_limit, int):
+        msg = f"start_output_limit must be an int, not {type(output_limit).__name__}"
+        raise TypeError(msg)
+    if output_limit < 0:
+        msg = f"start_output_limit must not be negative, not {output_limit!r}"
+        raise ValueError(msg)
+
+
 class AdbClient:
     """Talks to the adb server at one address.
 
@@ -1040,8 +1061,26 @@ class AdbClient:
     server's version and its device list it is also the time for the whole
     answer.
 
+    `start_timeout` is the time, in seconds, for starting the server: for ``adb
+    start-server`` and the looks for the server after it together. An adb that
+    does not end in time is stopped. Creating and stopping that process can make
+    it take longer than that, and leaves less time for the looks; on Windows it
+    can take much longer, when a process that adb left behind keeps the output
+    open. None gives adb 30 seconds. After an adb that ended with 0 the server
+    is then looked for during 5 more, where one look can take the client's
+    timeout. With or without a limit, there is one look after another exit
+    status, and none after an adb that was stopped.
+
+    When no server comes up, the details of `AdbServerUnavailableError` have
+    what adb printed. `start_output_limit` is how many characters of it are
+    kept, counted before they are escaped.
+
     Raises:
-        TypeError: `start_server` is not a bool.
+        TypeError: `start_server` is not a bool, `start_timeout` is neither a
+            number nor None, or `start_output_limit` is not an int. A bool is no
+            number here.
+        ValueError: `start_timeout` is not more than 0 and at most
+            `MAX_START_TIMEOUT`, or `start_output_limit` is negative.
         ValueError: `adb_path` is not absolute, or on Windows not an ``.exe``
             file. A relative path would be resolved when adb is run, against
             PATH or the current directory of that moment, and Windows runs a
@@ -1057,7 +1096,10 @@ class AdbClient:
         start_server: bool = True,
         timeout: float = 10.0,
         tool_variable: str | None = None,
+        start_timeout: float | None = None,
+        start_output_limit: int = START_OUTPUT_LIMIT,
     ) -> None:
+        _check_start_limits(start_timeout, start_output_limit)
         if adb_path is not None:
             # A plain path: the file that is checked is the file that is run.
             adb_path = Path(adb_path)
@@ -1074,6 +1116,13 @@ class AdbClient:
         self._timeout = timeout
         self._start_attempted = False
         self._tool_variable = tool_variable
+        self._start_timeout = start_timeout
+        self._start_output_limit = start_output_limit
+        # Set by `_run_start_server`: when the wait for the server ends (None:
+        # `START_RETRY_SECONDS` after adb), and an ``adb start-server`` that
+        # ended with 0, which `_connect` takes at once.
+        self._start_until: float | None = None
+        self._start_without_server: _StartFailure | None = None
 
     @property
     def address(self) -> ServerAddress:
@@ -1348,7 +1397,8 @@ class AdbClient:
         with sock:
             sock.settimeout(timeout)
 
-    def _open(self) -> _Socket:
+    def _open(self, timeout: float | None = None) -> _Socket:
+        """Connect within `timeout` seconds, by default the client's."""
         # Connect to the literal address with the matching family. Unlike
         # `socket.create_connection`, this never calls getaddrinfo.
         host = self._address.host
@@ -1366,7 +1416,11 @@ class AdbClient:
             address = (literal, self._address.port, 0, scope)
         sock = _new_socket(socket.AF_INET6 if ":" in host else socket.AF_INET)
         try:
-            _connect_sliced(sock, address, self._timeout)
+            _connect_sliced(
+                sock, address, self._timeout if timeout is None else timeout
+            )
+            if timeout is not None:
+                sock.settimeout(self._timeout)
         except BaseException:
             sock.close()
             raise
@@ -1386,17 +1440,20 @@ class AdbClient:
         failure: _StartFailure | None = None
         if skipped is None:
             failure = self._run_start_server()
+            # Not kept on the client: it can hold paths and user names.
+            ended, self._start_without_server = self._start_without_server, None
             if failure is None:
                 sock = self._retry_open()
                 if sock is not None:
                     return sock
                 reason = "the adb server did not come up after start-server"
+                failure = ended
             else:
                 if failure.exit_status is not None:
                     # Another program may have started the server meanwhile,
                     # which makes this start fail: look once more.
                     with contextlib.suppress(OSError):
-                        return self._open()
+                        return self._open_after_start()
                 reason = failure.reason
         raise self._unavailable(reason, skipped, failure)
 
@@ -1419,8 +1476,9 @@ class AdbClient:
                 else _START_HINTS[skipped]
             )
             message += f" ({hint})"
-        if failure is not None and failure.exit_status is not None:
-            details["start_exit_status"] = failure.exit_status
+        if failure is not None:
+            if failure.exit_status is not None:
+                details["start_exit_status"] = failure.exit_status
             if failure.output:
                 details["start_output"] = failure.output
         return AdbServerUnavailableError(message, details=details)
@@ -1451,34 +1509,64 @@ class AdbClient:
         what was typed or piped for the tool.
         """
         self._start_attempted = True
+        limit = self._start_timeout
+        if limit is not None:
+            self._start_until = time.monotonic() + limit
         try:
             result = subprocess.run(
                 [str(self._adb_path), "start-server"],
                 check=False,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
-                timeout=START_SERVER_TIMEOUT,
+                timeout=START_SERVER_TIMEOUT if limit is None else limit,
                 env=_start_server_environment(),
             )
         except (OSError, subprocess.SubprocessError) as exc:
-            return _StartFailure(f"adb start-server could not run: {exc}")
-        if result.returncode != 0:
-            # adb reports on stderr; stdout follows in case it has something.
-            printed = b"\n".join((result.stderr, result.stdout))
-            text = printed.decode("utf-8", "replace").strip()
+            printed = ""
+            if isinstance(exc, subprocess.TimeoutExpired):
+                printed = self._start_output(exc.stderr, exc.stdout)
             return _StartFailure(
-                f"adb start-server exited with status {result.returncode}",
-                result.returncode,
-                _escaped(text, START_OUTPUT_LIMIT),
+                f"adb start-server could not run: {exc}", output=printed
             )
+        ended = _StartFailure(
+            f"adb start-server exited with status {result.returncode}",
+            result.returncode,
+            self._start_output(result.stderr, result.stdout),
+        )
+        if result.returncode != 0:
+            return ended
+        self._start_without_server = ended  # in case no server comes up
         return None
 
+    def _start_output(self, stderr: bytes | None, stdout: bytes | None) -> str:
+        """What adb printed, cut and escaped. adb reports on stderr; stdout
+        follows in case it has something."""
+        printed = b"\n".join((stderr or b"", stdout or b""))
+        text = printed.decode("utf-8", "replace").strip()
+        return _escaped(text, self._start_output_limit)
+
+    def _open_after_start(self) -> _Socket:
+        """`_open`, but not beyond the end of `start_timeout`, when one is set.
+
+        One look is always taken; it waits for nothing when no time is left.
+        """
+        if self._start_until is None:
+            return self._open()
+        left = max(self._start_until - time.monotonic(), 0.0)
+        return self._open(min(left, self._timeout))
+
     def _retry_open(self) -> _Socket | None:
-        deadline = time.monotonic() + START_RETRY_SECONDS
+        deadline = self._start_until
+        if deadline is None:
+            deadline = time.monotonic() + START_RETRY_SECONDS
         while True:
             try:
-                return self._open()
+                return self._open_after_start()
             except OSError:
-                if time.monotonic() >= deadline:
+                left = deadline - time.monotonic()
+                if left <= 0:
                     return None
-                time.sleep(START_RETRY_INTERVAL)
+                if self._start_until is None:
+                    time.sleep(START_RETRY_INTERVAL)
+                else:
+                    time.sleep(min(START_RETRY_INTERVAL, left))

@@ -819,6 +819,19 @@ def _read_length_prefixed(sock: socket.socket, request: str) -> bytes:
     return _read_exact(sock, length, request)
 
 
+def _plain_text(value: object, name: str) -> str:
+    """`value` as a plain str, or `TypeError` when it is no string.
+
+    Sent through an f-string as it is, ``b"x"`` would become ``b'x'``, and a
+    str subclass could write itself another way.
+    """
+    # type() and not isinstance(): an object may claim another class.
+    if not issubclass(type(value), str):
+        msg = f"{name} must be a string, not {type(value).__name__}"
+        raise TypeError(msg)
+    return str.__str__(value)
+
+
 def _encode_request(request: str) -> bytes:
     """Return the bytes of `request`, or raise `ValueError` when it cannot be
     sent: it is too long, or not all of it can be written as UTF-8."""
@@ -860,7 +873,8 @@ def _fail(request: str, message: str) -> AdbError:
     )
 
 
-def _transport_error(serial: str, message: str) -> AdbwireError:
+def _transport_error(serial: str, message: str, request: str) -> AdbwireError:
+    """The error of a refused `request` that selects the device."""
     lowered = message.lower()
     details = {"serial": serial, "message": message}
     if "not found" in lowered or "no device" in lowered:
@@ -871,7 +885,7 @@ def _transport_error(serial: str, message: str) -> AdbwireError:
         )
     if "offline" in lowered:
         return DeviceOfflineError(f"device {serial!r} is offline", details=details)
-    return _fail(f"host:transport:{serial}", message)
+    return _fail(request, message)
 
 
 class ExecStream:
@@ -1028,6 +1042,9 @@ class AdbClient:
                 msg = f"adb_path must be an absolute path, not {str(adb_path)!r}"
                 raise ValueError(msg)
             _check_windows_name(adb_path, "adb_path")
+        if type(start_server) is not bool:
+            msg = f"start_server must be a bool, not {type(start_server).__name__}"
+            raise TypeError(msg)
         self._address = address
         self._adb_path = adb_path
         self._start_server = start_server
@@ -1088,7 +1105,7 @@ class AdbClient:
         """
         return self._device_service(
             serial,
-            f"shell:{command}",
+            f"shell:{_plain_text(command, 'command')}",
             timeout,
             transport_id,
             _before_send,
@@ -1108,7 +1125,8 @@ class AdbClient:
 
         `timeout` and `transport_id` are as for `shell`.
         """
-        return self._device_service(serial, f"exec:{command}", timeout, transport_id)
+        service = f"exec:{_plain_text(command, 'command')}"
+        return self._device_service(serial, service, timeout, transport_id)
 
     def open_exec(
         self,
@@ -1127,7 +1145,7 @@ class AdbClient:
         allows by default (the client's timeout when None); `transport_id` and
         `_before_send` are as for `shell`.
         """
-        service = f"exec:{command}"
+        service = f"exec:{_plain_text(command, 'command')}"
         if timeout is not None:
             # Added to a clock reading by `ExecStream.read_line`, for which 0
             # and less are a time that is already over.
@@ -1230,6 +1248,7 @@ class AdbClient:
 
         The caller closes it. Nothing is left open when this raises.
         """
+        serial = _plain_text(serial, "serial")  # errors name it as it is sent
         selector = self._transport_selector(serial, transport_id)
         _encode_request(selector)
         _encode_request(service)
@@ -1237,7 +1256,7 @@ class AdbClient:
         try:
             message = _send_request(sock, selector)
             if message is not None:
-                raise _transport_error(serial, message)
+                raise _transport_error(serial, message, selector)
             if before_send is not None:
                 before_send()  # the last check, on the selected connection
             message = _send_request(sock, service)
@@ -1261,6 +1280,7 @@ class AdbClient:
     ) -> bytes:
         # A wrong argument is refused before the server is contacted: an error
         # after the request would look as if nothing had been sent.
+        serial = _plain_text(serial, "serial")  # errors name it as it is sent
         selector = self._transport_selector(serial, transport_id)
         _encode_request(selector)
         _encode_request(service)
@@ -1269,7 +1289,7 @@ class AdbClient:
         with self._connect(no_start=no_start) as sock:
             message = _send_request(sock, selector)
             if message is not None:
-                raise _transport_error(serial, message)
+                raise _transport_error(serial, message, selector)
             if before_send is not None:
                 before_send()  # the last check, on the selected connection
             message = _send_request(sock, service)

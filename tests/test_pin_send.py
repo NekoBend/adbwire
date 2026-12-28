@@ -38,6 +38,7 @@ from .pin_device import (
     refused,
     selected,
     send,
+    unpinned,
 )
 
 if TYPE_CHECKING:
@@ -404,3 +405,89 @@ def test_the_timeout_is_passed_on(phone, monkeypatch):
     device._shell_text(READ, timeout=3.5, read_only=True)
     device._shell_text(READ, read_only=True)
     assert given == [3.5, None]
+
+
+# --- another request of the same device fails or moves it meanwhile ---
+
+
+def after_the_check(device: BarePin, action: Callable[[], object]) -> None:
+    """Run `action` once, right after the next check of the pin succeeded, as
+    another thread could."""
+    check = device._pin
+    actions = [action]
+
+    def pin_then_act(*, strict: bool = False) -> dict[str, int]:
+        found = check(strict=strict)
+        if actions:
+            actions.pop()()
+        return found
+
+    setattr(device, "_pin", pin_then_act)  # noqa: B010 - over a method
+
+
+def fail_another_request(device: BarePin) -> None:
+    device._epoch += 1  # what `_call` does when a request fails
+
+
+def test_a_failure_right_after_the_check_stops_an_input(phone):
+    device, _ = pinned(phone)
+    after_the_check(device, lambda: fail_another_request(device))
+    refused(lambda: send(device), PIN_NOT_PROVEN, "nothing was sent")
+    assert phone.asked == [LISTING, selected(TRANSPORT)]
+    assert device._broken is None  # the pin is kept
+    assert read(device) == "ok\n"  # proves the device again
+    phone.mark()
+    assert send(device) == "ok\n"
+    assert phone.asked == [LISTING, selected(TRANSPORT), INPUT_REQUEST]
+
+
+def test_a_move_right_after_the_check_stops_an_input(phone):
+    device, _ = pinned(phone)
+
+    def follow() -> None:
+        phone.listed((NEW, "device"), (TRANSPORT, "device", OTHER_SERIAL))
+        device._move(TRANSPORT, NEW)
+
+    after_the_check(device, follow)
+    refused(lambda: send(device), PIN_NOT_PROVEN, "nothing was sent")
+    assert phone.asked == [LISTING]
+    phone.mark()
+    assert send(device) == "ok\n"
+    assert phone.asked == [LISTING, selected(NEW), INPUT_REQUEST]
+
+
+class MovingPin(BarePin):
+    """A device that moves right after its transport number was read once."""
+
+    after_read: Callable[[], object] | None = None
+
+    @property
+    def _transport_id(self) -> int | None:
+        value = self.__dict__.get("number")
+        if self.after_read is not None:
+            action, self.after_read = self.after_read, None
+            action()
+        return value
+
+    @_transport_id.setter
+    def _transport_id(self, value: int | None) -> None:
+        self.__dict__["number"] = value
+
+
+def test_a_move_while_the_numbers_are_compared_stops_an_input(phone):
+    device = MovingPin(adb_server=phone.server.address, pin=True)
+    phone.mark()
+
+    def arm() -> None:
+        device.after_read = lambda: device._move(TRANSPORT, NEW)
+
+    after_the_check(device, arm)
+    refused(lambda: send(device), PIN_NOT_PROVEN, "nothing was sent")
+    assert phone.asked == [LISTING, selected(TRANSPORT)]
+    assert device.transport_id == NEW
+
+
+def test_a_failure_before_the_pin_was_set_stops_no_input(phone):
+    device = unpinned(phone)
+    fail_another_request(device)
+    assert send(device) == "ok\n"

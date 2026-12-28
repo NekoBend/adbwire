@@ -245,7 +245,7 @@ class _PinMixin(_DeviceState):
         A request that `changing` marks (an input, a start or stop of an app)
         is checked once more on its own connection, after the transport was
         selected and right before the request is written: nothing happened to
-        the pin since this method began (`pin_epoch`), and uiprobe's own clock
+        the pin since the device was last proven (`pin_epoch`), and uiprobe's own clock
         has not reached the time it had to go out by. Only uiprobe's code runs
         there, never a caller's.
 
@@ -260,7 +260,16 @@ class _PinMixin(_DeviceState):
         caller of `_call` states `changing` itself.
         """
         pin = self._pin(strict=strict)  # moves the epoch itself on a failure
-        guard = self._dispatch_guard(self._epoch, dispatch) if changing else None
+        guard = None
+        if changing:
+            # The proven epoch, not the present one: another thread's request may
+            # have failed since `_pin` looked. A move is proven too, but `pin`
+            # then names the old number. The epoch is read first: a move
+            # between that and the guard's own check is seen by the guard.
+            epoch = self._proven if pin else self._epoch
+            if pin and pin["transport_id"] != self._transport_id:
+                raise self._unproven()
+            guard = self._dispatch_guard(epoch, dispatch)
         succeeded = False
         try:
             result = send(pin) if guard is None else send(pin, guard)
@@ -281,13 +290,21 @@ class _PinMixin(_DeviceState):
         details = {"serial": self.serial, "reason": SEND_STOPPED, "why": "time_limit"}
         return DeviceNotFoundError(msg, details=details)
 
+    def _unproven(self) -> DeviceNotFoundError:
+        msg = (
+            f"{_shown(self.serial)} has to be proven again before an input"
+            f" (transport {self._transport_id}); nothing was sent"
+        )
+        details = {"serial": self.serial, "reason": PIN_NOT_PROVEN}
+        return DeviceNotFoundError(msg, details=details)
+
     def _dispatch_guard(
         self, epoch: int, dispatch: _Dispatch | None
     ) -> Callable[[], None]:
         """The last check of a request that changes the device (see `_call`).
 
         The epoch compared is the one the caller approved (`dispatch`), else
-        the one when the request began.
+        `epoch`: for a pinned device the one it was proven at.
         """
         send_by = None if dispatch is None else dispatch.send_by
         if dispatch is not None and dispatch.epoch is not None:
@@ -295,12 +312,7 @@ class _PinMixin(_DeviceState):
 
         def guard() -> None:
             if self._epoch != epoch:
-                msg = (
-                    f"{_shown(self.serial)} has to be proven again before an input"
-                    f" (transport {self._transport_id}); nothing was sent"
-                )
-                details = {"serial": self.serial, "reason": PIN_NOT_PROVEN}
-                raise DeviceNotFoundError(msg, details=details)
+                raise self._unproven()
             if send_by is not None and _monotonic() >= send_by:
                 raise self._time_up()
 
@@ -367,12 +379,7 @@ class _PinMixin(_DeviceState):
                 )
             # Nothing is sent and the pin stays: the next read proves the
             # device again (the caller decides on that fresh read).
-            msg = (
-                f"{_shown(self.serial)} has to be proven again before an input"
-                f" (transport {self._transport_id}); nothing was sent"
-            )
-            details = {"serial": self.serial, "reason": PIN_NOT_PROVEN}
-            raise DeviceNotFoundError(msg, details=details)
+            raise self._unproven()
         if not waitable:
             raise self._fail(self._changed())
         self._repin()

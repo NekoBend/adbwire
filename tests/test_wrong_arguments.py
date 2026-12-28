@@ -470,3 +470,13 @@ def test_a_refused_transport_id_names_the_request_that_was_sent(
     with pytest.raises(AdbError) as caught:
         client_for(server).shell(SERIAL, "echo ok", transport_id=7)
     assert caught.value.details["request"] == "host:transport-id:7"
+
+
+class _Path(str, Enum):  # noqa: UP042 - it formats itself as its name
+    FILE = PATH
+
+
+def test_push_sends_the_text_of_a_str_subclass_as_path(server: FakeAdbServer) -> None:
+    server.allow_sync(SERIAL)
+    client_for(server).push(SERIAL, _Path.FILE, b"a")
+    assert [push.path for push in server.pushes] == [PATH]

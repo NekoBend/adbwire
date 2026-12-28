@@ -491,3 +491,39 @@ def test_a_failure_before_the_pin_was_set_stops_no_input(phone):
     device = unpinned(phone)
     fail_another_request(device)
     assert send(device) == "ok\n"
+
+
+def test_a_failure_stops_an_input_that_was_given_only_a_time(phone, monkeypatch):
+    device, _ = pinned(phone)
+    monkeypatch.setattr(pin, "_monotonic", lambda: 50.0)
+    after_the_check(device, lambda: fail_another_request(device))
+    refused(lambda: send(device, _Dispatch(60.0, None)), PIN_NOT_PROVEN)
+    assert phone.asked == [LISTING, selected(TRANSPORT)]
+
+
+@pytest.mark.parametrize("entries", [[(TRANSPORT, "device")], [(NEW, "device")]])
+def test_a_failure_stops_a_changing_call_that_may_follow(phone, entries):
+    device, _ = pinned(phone)
+    phone.listed(*entries)  # on the same number, or on one it has to follow
+    after_the_check(device, lambda: fail_another_request(device))
+
+    def call() -> bytes:
+        return device._call(
+            lambda pinned_to, guard=None: device._client.shell(
+                SERIAL, INPUT, **pinned_to, **device._extras(guard)
+            ),
+            strict=False,
+            changing=True,
+        )
+
+    refused(call, PIN_NOT_PROVEN)
+    assert INPUT_REQUEST not in phone.asked
+
+
+def test_a_request_that_began_before_the_pin_goes_by_serial(phone):
+    # The README names this limit: requests of one object must not overlap.
+    device = unpinned(phone)
+    after_the_check(device, device.pin_transport)
+    assert send(device) == "ok\n"
+    assert phone.asked[-2:] == [f"host:transport:{SERIAL}", INPUT_REQUEST]
+    assert device.transport_id == TRANSPORT

@@ -56,6 +56,9 @@ __all__ = [
 
 DEFAULT_PORT: Final = 5037
 MAX_OUTPUT_BYTES: Final = 64 * 1024 * 1024
+# How much of a text from the adb server or a device an error's message shows,
+# escaped; `details` keeps all of it.
+SERVER_TEXT_LIMIT: Final = 1000
 START_SERVER_TIMEOUT: Final = 30.0
 # How long to keep retrying the connection after `adb start-server`.
 START_RETRY_SECONDS: Final = 5.0
@@ -765,7 +768,7 @@ def _send_request(sock: socket.socket, request: str) -> str | None:
 
 def _fail(request: str, message: str) -> AdbError:
     return AdbError(
-        f"adb server refused the request: {message}",
+        f"adb server refused the request: {_escaped(message, SERVER_TEXT_LIMIT)}",
         details={"request": request, "message": message},
     )
 
@@ -1106,8 +1109,9 @@ class AdbClient:
                     msg = "adb server sent an invalid sync failure"
                     raise AdbError(msg, details={"request": request})
                 message = _read_exact(sock, size, request).decode("utf-8", "replace")
+                shown = _escaped(message, SERVER_TEXT_LIMIT)
                 raise AdbError(
-                    f"the device refused the file: {message}",
+                    f"the device refused the file: {shown}",
                     details={"request": request, "message": message},
                 )
             msg = "adb server sent an unknown sync status"

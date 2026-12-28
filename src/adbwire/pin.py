@@ -29,6 +29,7 @@ from adbwire.errors import (
     DeviceNotFoundError,
     DeviceUnauthorizedError,
 )
+from adbwire.failure import _escaped
 from adbwire.select import (
     _OPTIONAL_ERRORS,
     IDENTITY_COMMAND,
@@ -276,7 +277,7 @@ class _PinMixin(_DeviceState):
         return result
 
     def _time_up(self) -> DeviceNotFoundError:
-        msg = f"nothing was sent to {self.serial}: the time limit had passed"
+        msg = f"nothing was sent to {_escaped(self.serial)}: the time limit had passed"
         details = {"serial": self.serial, "reason": SEND_STOPPED, "why": "time_limit"}
         return DeviceNotFoundError(msg, details=details)
 
@@ -295,7 +296,7 @@ class _PinMixin(_DeviceState):
         def guard() -> None:
             if self._epoch != epoch:
                 msg = (
-                    f"{self.serial} has to be proven again before an input"
+                    f"{_escaped(self.serial)} has to be proven again before an input"
                     f" (transport {self._transport_id}); nothing was sent"
                 )
                 details = {"serial": self.serial, "reason": PIN_NOT_PROVEN}
@@ -367,7 +368,7 @@ class _PinMixin(_DeviceState):
             # Nothing is sent and the pin stays: the next read proves the
             # device again (the caller decides on that fresh read).
             msg = (
-                f"{self.serial} has to be proven again before an input"
+                f"{_escaped(self.serial)} has to be proven again before an input"
                 f" (transport {self._transport_id}); nothing was sent"
             )
             details = {"serial": self.serial, "reason": PIN_NOT_PROVEN}
@@ -379,7 +380,8 @@ class _PinMixin(_DeviceState):
     def _changed(
         self, why: str = "does not lead to that device any more"
     ) -> DeviceNotFoundError:
-        msg = f"the transport pinned for {self.serial} ({self._transport_id}) {why}"
+        shown = _escaped(self.serial)
+        msg = f"the transport pinned for {shown} ({self._transport_id}) {why}"
         details = {"serial": self.serial, "reason": "device_changed"}
         return DeviceNotFoundError(msg, details=details)
 
@@ -436,7 +438,7 @@ class _PinMixin(_DeviceState):
             # swallowed there): the wait ends with that failure.
             raise self._broken_error()
         if stopped:
-            msg = f"the wait for {self.serial} to come back was stopped"
+            msg = f"the wait for {_escaped(self.serial)} to come back was stopped"
             details = {"serial": self.serial, "reason": PIN_WAIT_STOPPED}
             raise self._fail(DeviceNotFoundError(msg, details=details))
 
@@ -558,7 +560,7 @@ class _PinMixin(_DeviceState):
         transport = self._info.transport_id
         if transport is None:
             msg = (
-                f"adb reported no transport id for {self.serial}, so the"
+                f"adb reported no transport id for {_escaped(self.serial)}, so the"
                 " requests cannot be kept on the device that was chosen"
             )
             raise AdbError(msg, details={"serial": self.serial})
@@ -569,7 +571,7 @@ class _PinMixin(_DeviceState):
             and listed[0].state == READY_STATE
         ):
             msg = (
-                f"the transport chosen for {self.serial} ({transport}) does"
+                f"the transport chosen for {_escaped(self.serial)} ({transport}) does"
                 " not lead to that device any more"
             )
             details = {"serial": self.serial, "reason": "device_changed"}
@@ -581,7 +583,7 @@ class _PinMixin(_DeviceState):
         )
         if found is None or not found.fingerprint:
             msg = (
-                f"the identity of {self.serial} (ro.build.fingerprint) could"
+                f"the identity of {_escaped(self.serial)} (ro.build.fingerprint) could"
                 " not be read, so the device cannot be told apart later"
             )
             raise AdbError(msg, details={"serial": self.serial})
@@ -652,7 +654,7 @@ class _PinMixin(_DeviceState):
             # the one that is kept (raised below).
         finally:
             if not succeeded and self._broken is None:
-                msg = f"pinning {self.serial} did not finish"
+                msg = f"pinning {_escaped(self.serial)} did not finish"
                 details = {"serial": self.serial, "reason": "device_changed"}
                 self._fail(DeviceNotFoundError(msg, details=details))
             # Only now: until the failure is kept, a request would go out by

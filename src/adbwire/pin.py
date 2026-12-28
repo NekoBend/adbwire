@@ -244,7 +244,7 @@ class _PinMixin(_DeviceState):
         A request that `changing` marks (an input, a start or stop of an app)
         is checked once more on its own connection, after the transport was
         selected and right before the request is written: nothing happened to
-        the pin since this method began (`pin_epoch`), and uiprobe's own clock
+        the pin since the device was last proven (`pin_epoch`), and uiprobe's own clock
         has not reached the time it had to go out by. Only uiprobe's code runs
         there, never a caller's.
 
@@ -263,7 +263,8 @@ class _PinMixin(_DeviceState):
         if changing:
             # The proven epoch, not the present one: another thread's request may
             # have failed since `_pin` looked. A move is proven too, but `pin`
-            # then names the old number.
+            # then names the old number. The epoch is read first: a move after
+            # that changes it, and the guard sees it.
             epoch = self._proven if pin else self._epoch
             if pin and pin["transport_id"] != self._transport_id:
                 raise self._unproven()

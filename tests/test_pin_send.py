@@ -501,10 +501,18 @@ def test_a_failure_stops_an_input_that_was_given_only_a_time(phone, monkeypatch)
     assert phone.asked == [LISTING, selected(TRANSPORT)]
 
 
-@pytest.mark.parametrize("entries", [[(TRANSPORT, "device")], [(NEW, "device")]])
-def test_a_failure_stops_a_changing_call_that_may_follow(phone, entries):
+@pytest.mark.parametrize(
+    ("number", "asked"),
+    [
+        (TRANSPORT, [LISTING, selected(TRANSPORT)]),
+        # It follows the device to the new number and proves it there first.
+        (NEW, [LISTING, LISTING, selected(NEW), IDENTITY_REQUEST, selected(NEW)]),
+    ],
+    ids=["same_number", "renumbered"],
+)
+def test_a_failure_stops_a_changing_call_that_may_follow(phone, number, asked):
     device, _ = pinned(phone)
-    phone.listed(*entries)  # on the same number, or on one it has to follow
+    phone.listed((number, "device"))
     after_the_check(device, lambda: fail_another_request(device))
 
     def call() -> bytes:
@@ -517,10 +525,10 @@ def test_a_failure_stops_a_changing_call_that_may_follow(phone, entries):
         )
 
     refused(call, PIN_NOT_PROVEN)
-    assert INPUT_REQUEST not in phone.asked
+    assert phone.asked == asked
 
 
-def test_a_request_that_began_before_the_pin_goes_by_serial(phone):
+def test_a_request_that_found_no_pin_goes_by_serial_after_one_was_made(phone):
     # The README names this limit: requests of one object must not overlap.
     device = unpinned(phone)
     after_the_check(device, device.pin_transport)

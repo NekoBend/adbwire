@@ -254,8 +254,19 @@ def _scope_index(zone: str) -> int | None:
 DEFAULT_SERVER = ServerAddress("127.0.0.1", DEFAULT_PORT, is_default=True)
 
 
-def _new_socket(family: socket.AddressFamily) -> socket.socket:
-    return socket.socket(family, socket.SOCK_STREAM)
+class _Socket(socket.socket):
+    """A socket whose reads can have an end in time besides their timeout.
+
+    The timeout is the silence allowed, so an answer that comes in small pieces
+    can take any time. `until`, a reading of `time.perf_counter`, ends all
+    reads together (see `_recv`).
+    """
+
+    until: float | None = None
+
+
+def _new_socket(family: socket.AddressFamily) -> _Socket:
+    return _Socket(family, socket.SOCK_STREAM)
 
 
 def _parse_port(text: str, source: str) -> int:
@@ -604,13 +615,17 @@ def _recv(sock: socket.socket, size: int) -> bytes:
 
     The timeout is the one `sock` has: the silence allowed before data arrives.
     It is measured from the call, so each call (that is, each arrival of data)
-    starts it again. `TimeoutError` is raised once it has passed, and `sock`
+    starts it again. When `sock` has a time `until`, no read lasts longer than
+    that either. `TimeoutError` is raised once the time has passed, and `sock`
     has its own timeout again whatever happens.
     """
     timeout = sock.gettimeout()
     if timeout is not None and timeout <= 0:
         return sock.recv(size)  # non-blocking: nothing to slice
     deadline = None if timeout is None else time.perf_counter() + timeout
+    until: float | None = getattr(sock, "until", None)
+    if until is not None:
+        deadline = until if deadline is None else min(deadline, until)
     try:
         while True:
             if deadline is None:
@@ -1018,6 +1033,10 @@ class AdbClient:
     that was not started because adb was not found names it before
     ``ADBWIRE_ADB``.
 
+    `timeout` is the longest silence allowed while an answer is read. For the
+    server's version and its device list it is also the time for the whole
+    answer.
+
     Raises:
         ValueError: `adb_path` is not absolute, or on Windows not an ``.exe``
             file. A relative path would be resolved when adb is run, against
@@ -1100,8 +1119,9 @@ class AdbClient:
         before the service request is written, and stops the request by
         raising. `_no_start`, also uiprobe's own, refuses to start an adb
         server for this request (``start_skipped`` ``in_launch``).
-        `_max_output`, uiprobe's own too, is the most output taken, instead of
-        `MAX_OUTPUT_BYTES`.
+        `_max_output`, uiprobe's own too, is for a command that answers with a
+        few short lines: the most output taken, instead of `MAX_OUTPUT_BYTES`,
+        and the client's timeout then counts for the whole request.
         """
         return self._device_service(
             serial,
@@ -1223,6 +1243,7 @@ class AdbClient:
 
     def _host_query(self, request: str) -> bytes:
         with self._connect() as sock:
+            sock.until = time.perf_counter() + self._timeout
             message = _send_request(sock, request)
             if message is not None:
                 raise _fail(request, message)
@@ -1287,6 +1308,8 @@ class AdbClient:
         if read_timeout is not None:
             self._check_timeout(read_timeout)
         with self._connect(no_start=no_start) as sock:
+            if max_output is not None:
+                sock.until = time.perf_counter() + self._timeout
             message = _send_request(sock, selector)
             if message is not None:
                 raise _transport_error(serial, message, selector)
@@ -1319,7 +1342,7 @@ class AdbClient:
         with sock:
             sock.settimeout(timeout)
 
-    def _open(self) -> socket.socket:
+    def _open(self) -> _Socket:
         # Connect to the literal address with the matching family. Unlike
         # `socket.create_connection`, this never calls getaddrinfo.
         host = self._address.host
@@ -1343,7 +1366,7 @@ class AdbClient:
             raise
         return sock
 
-    def _connect(self, *, no_start: bool = False) -> socket.socket:
+    def _connect(self, *, no_start: bool = False) -> _Socket:
         """Connect to the server, starting it first when allowed."""
         # As `_connect_sliced` uses it: added to a clock reading (which refuses
         # None), then given to the socket.
@@ -1444,7 +1467,7 @@ class AdbClient:
             )
         return None
 
-    def _retry_open(self) -> socket.socket | None:
+    def _retry_open(self) -> _Socket | None:
         deadline = time.monotonic() + START_RETRY_SECONDS
         while True:
             try:

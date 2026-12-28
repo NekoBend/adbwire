@@ -434,3 +434,30 @@ def test_a_str_subclass_is_sent_as_its_text(server: FakeAdbServer) -> None:
 def test_a_client_takes_only_a_bool_as_start_server(value: object) -> None:
     with pytest.raises(TypeError, match="start_server must be a bool, not "):
         AdbClient(DEFAULT_SERVER, start_server=value)  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize("method", ["shell", "open_exec"])
+def test_a_refused_transport_names_the_serial_as_it_was_sent(
+    server: FakeAdbServer, method: str
+) -> None:
+    server.fail_request(f"host:transport:{SERIAL}", "protocol fault")
+    with pytest.raises(AdbError) as caught:
+        getattr(client_for(server), method)(_Serial.DEVICE, "echo ok")
+    assert caught.value.details["request"] == f"host:transport:{SERIAL}"
+
+
+@pytest.mark.parametrize("method", ["shell", "open_exec", "push"])
+@pytest.mark.parametrize("transport_id", [None, 7])
+def test_a_wrong_serial_does_not_reach_the_last_check(
+    server: FakeAdbServer, method: str, transport_id: int | None
+) -> None:
+    called: list[bool] = []
+    rest = (PATH, b"a") if method == "push" else ("echo ok",)
+    with pytest.raises(TypeError, match="serial must be a string"):
+        getattr(client_for(server), method)(
+            123,
+            *rest,
+            transport_id=transport_id,
+            _before_send=lambda: called.append(True),
+        )
+    assert (called, server.requests) == ([], [])

@@ -1229,7 +1229,6 @@ class AdbClient:
 
     @staticmethod
     def _transport_selector(serial: str, transport_id: int | None) -> str:
-        serial = _plain_text(serial, "serial")
         if transport_id is None:
             return f"host:transport:{serial}"
         if isinstance(transport_id, bool) or not isinstance(transport_id, int):
@@ -1248,6 +1247,7 @@ class AdbClient:
 
         The caller closes it. Nothing is left open when this raises.
         """
+        serial = _plain_text(serial, "serial")  # errors name it as it is sent
         selector = self._transport_selector(serial, transport_id)
         _encode_request(selector)
         _encode_request(service)
@@ -1279,6 +1279,7 @@ class AdbClient:
     ) -> bytes:
         # A wrong argument is refused before the server is contacted: an error
         # after the request would look as if nothing had been sent.
+        serial = _plain_text(serial, "serial")  # errors name it as it is sent
         selector = self._transport_selector(serial, transport_id)
         _encode_request(selector)
         _encode_request(service)

@@ -64,14 +64,14 @@ A malformed address, or an `adb` argument that names no usable file, is a `Value
 
 adbwire is a low-level client and checks arguments only partly, so pass the documented types and ranges.
 
-- A command and a serial must be a `str`, and the `start_server` of `AdbClient` a `bool`; anything else is a `TypeError`. A serial that is a number has to be passed as text.
+- The requests of `AdbClient` take a command and a serial only as a `str`, also beside a `transport_id`; anything else is a `TypeError` before the server is contacted. A serial that is a number has to be passed as text. Its `start_server` must be a `bool`, or making the client is a `TypeError`.
 - An `AdbClient` request does not connect when its command, or the serial that it selects the device by, is too long for the adb protocol or cannot be written as UTF-8, or when its `transport_id` is neither an `int` nor `None`.
 - `push` takes the content of a file only as `bytes`, `bytearray` or `memoryview`, and its path only as a `str`. Anything else, another buffer such as `array("B")` included, is a `TypeError` before the server is contacted.
 - `ServerAddress` takes a `str` as its host and an `int` from 1 to 65535, but no `bool`, as its port. A wrong type is a `TypeError`, a port out of range a `ValueError`, when the address is made.
 - Making a device object checks the types of `serial`, `start_server` and `pin`, the address and the `adb` argument before it contacts the server.
 - A pinned device object checks its pin before each request, so there a wrong argument can surface after contact with the server or the device.
 
-One wrong value is not refused: `push` takes `mtime` modulo 2**32, so `-1` is sent as 4294967295.
+Other wrong values are not refused. For example, `push` takes `mtime` modulo 2**32, so `-1` is sent as 4294967295.
 
 ## Development
 

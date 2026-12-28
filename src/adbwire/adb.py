@@ -1063,8 +1063,9 @@ class AdbClient:
 
     `start_timeout` is the time, in seconds, for starting the server: for ``adb
     start-server`` and the looks for the server after it together. An adb that
-    does not end in time is stopped; creating and stopping that process can
-    take a little longer. None gives adb 30 seconds and then looks for the
+    does not end in time is stopped. Creating and stopping that process comes on
+    top; on Windows stopping it can take much longer, when a process that it
+    left behind keeps the output open. None gives adb 30 seconds and then looks for the
     server for 5 more, where one look can take the client's timeout. When no
     server comes up, the details of `AdbServerUnavailableError` have what adb
     printed. `start_output_limit` is how many characters of it are kept, counted

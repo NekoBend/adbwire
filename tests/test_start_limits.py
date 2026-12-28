@@ -35,6 +35,7 @@ class _World:
         self.looks: list[float | None] = []
         self.stderr = b"* daemon not running\n"
         self.pauses: list[float] = []
+        self.trace: list[str] = []
 
     def monotonic(self) -> float:
         return self.now
@@ -44,6 +45,7 @@ class _World:
 
     def sleep(self, seconds: float) -> None:
         self.pauses.append(seconds)
+        self.trace.append("pause")
         self.now += seconds
 
     def run(
@@ -52,6 +54,7 @@ class _World:
         limit = kwargs["timeout"]
         assert isinstance(limit, int | float)
         self.given.append(limit)
+        self.trace.append("adb")
         if self.takes > limit:
             self.now += limit
             raise subprocess.TimeoutExpired(args, limit, b"", self.stderr)
@@ -60,6 +63,7 @@ class _World:
 
     def open(self, timeout: float | None = None) -> None:
         self.looks.append(timeout)
+        self.trace.append("look")
         self.now += self.look if timeout is None else min(self.look, timeout)
         raise ConnectionRefusedError
 
@@ -88,6 +92,10 @@ def test_without_a_limit_adb_has_30_seconds_and_the_server_5(
     assert world.now - 1000 == pytest.approx(34, abs=0.11)  # one pause more
     assert set(world.pauses) == {adb.START_RETRY_INTERVAL}
     assert set(world.looks) == {None}
+    # A look before adb, then looks and pauses in turn, with a look at the end.
+    pauses = len(world.pauses)
+    assert pauses in (50, 51)  # 5 seconds of 0.1, summed as floats
+    assert world.trace == ["look", "adb", "look", *["pause", "look"] * pauses]
 
 
 @pytest.mark.parametrize("takes", [0, 7, 19.9, 19.96])
@@ -213,7 +221,7 @@ def test_a_server_that_comes_up_is_used_with_the_timeout_of_the_client(
     assert given == [9, pytest.approx(2)]  # what is left of the 5 seconds
     assert isinstance(sock, _Sock)
     assert (sock.timeout, sock.closed) == (9, False)
-    assert "daemon" not in repr(vars(client))  # what adb printed is not kept
+    assert client._start_without_server is None  # what adb printed is not kept
 
 
 def test_a_second_request_after_a_failed_start_runs_no_adb(
@@ -227,6 +235,7 @@ def test_a_second_request_after_a_failed_start_runs_no_adb(
     monkeypatch.setattr(client, "_open", world.open)
     with pytest.raises(AdbServerUnavailableError) as first:
         client.devices()
+    assert client._start_without_server is None
     with pytest.raises(AdbServerUnavailableError) as second:
         client.devices()
     assert "start_output" in first.value.details

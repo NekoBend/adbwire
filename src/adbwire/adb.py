@@ -873,7 +873,8 @@ def _fail(request: str, message: str) -> AdbError:
     )
 
 
-def _transport_error(serial: str, message: str) -> AdbwireError:
+def _transport_error(serial: str, message: str, request: str) -> AdbwireError:
+    """The error of a refused `request` that selects the device."""
     lowered = message.lower()
     details = {"serial": serial, "message": message}
     if "not found" in lowered or "no device" in lowered:
@@ -884,7 +885,7 @@ def _transport_error(serial: str, message: str) -> AdbwireError:
         )
     if "offline" in lowered:
         return DeviceOfflineError(f"device {serial!r} is offline", details=details)
-    return _fail(f"host:transport:{serial}", message)
+    return _fail(request, message)
 
 
 class ExecStream:
@@ -1255,7 +1256,7 @@ class AdbClient:
         try:
             message = _send_request(sock, selector)
             if message is not None:
-                raise _transport_error(serial, message)
+                raise _transport_error(serial, message, selector)
             if before_send is not None:
                 before_send()  # the last check, on the selected connection
             message = _send_request(sock, service)
@@ -1288,7 +1289,7 @@ class AdbClient:
         with self._connect(no_start=no_start) as sock:
             message = _send_request(sock, selector)
             if message is not None:
-                raise _transport_error(serial, message)
+                raise _transport_error(serial, message, selector)
             if before_send is not None:
                 before_send()  # the last check, on the selected connection
             message = _send_request(sock, service)

@@ -6,11 +6,12 @@ docstring, are the whole contract: which exit status and which JSON a command
 line prints for it is up to that command line. The tools built on adbwire
 re-export these classes, so their names are the same objects.
 
-A wrong argument or environment variable is not an `AdbwireError`: it raises
-`TypeError`, `ValueError` or `OverflowError`. Not every argument is checked. What
-a request of `AdbClient` checks, it checks before anything is contacted; a pinned
-device object checks its pin first, so there the adb server or the device may
-have been asked before. `AdbVariableError` is the `ValueError` of a variable.
+A wrong argument or environment variable is not an `AdbwireError`. Not every
+argument is checked; one that is refused raises `TypeError`, `ValueError` or
+`OverflowError`. What a request of `AdbClient` checks, it checks before anything
+is contacted; a pinned device object checks its pin first, so there the adb
+server or the device may have been asked before. `AdbVariableError` is the
+`ValueError` of a variable.
 """
 
 from __future__ import annotations

@@ -461,3 +461,12 @@ def test_a_wrong_serial_does_not_reach_the_last_check(
             _before_send=lambda: called.append(True),
         )
     assert (called, server.requests) == ([], [])
+
+
+def test_a_refused_transport_id_names_the_request_that_was_sent(
+    server: FakeAdbServer,
+) -> None:
+    server.fail_request("host:transport-id:7", "protocol fault")
+    with pytest.raises(AdbError) as caught:
+        client_for(server).shell(SERIAL, "echo ok", transport_id=7)
+    assert caught.value.details["request"] == "host:transport-id:7"

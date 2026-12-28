@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import contextlib
 import math
+from array import array
+from enum import IntEnum
 from fractions import Fraction
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 import pytest
@@ -63,6 +66,25 @@ def push(client: AdbClient, data=b"a", **wrong) -> None:
     client.push(SERIAL, PATH, data, **wrong)
 
 
+def push_to(client: AdbClient, path) -> None:
+    client.push(SERIAL, path, b"a")
+
+
+class _ClaimsBytes:
+    """Empty, and says it is bytes."""
+
+    __class__ = bytes  # type: ignore[assignment]
+
+    def __len__(self) -> int:
+        return 0
+
+
+class _ClaimsStr:
+    """Says it is a str."""
+
+    __class__ = str  # type: ignore[assignment]
+
+
 WRONG_TIMES: dict[str, tuple[object, type[Exception]]] = {
     "negative": (-1, ValueError),
     "nan": (math.nan, ValueError),
@@ -99,6 +121,14 @@ WRONG: dict[str, tuple[Request, type[Exception]]] = {
     "push-serial-too-long": (lambda c: c.push(TOO_LONG, PATH, b"a"), ValueError),
     "push-data-text": (lambda c: push(c, "abc"), TypeError),
     "push-data-none": (lambda c: push(c, None), TypeError),
+    "push-data-empty-text": (lambda c: push(c, ""), TypeError),
+    "push-data-empty-list": (lambda c: push(c, []), TypeError),
+    "push-data-list": (lambda c: push(c, [1]), TypeError),
+    "push-path-not-str": (lambda c: push_to(c, PurePosixPath(PATH)), TypeError),
+    "push-data-array": (lambda c: push(c, array("B", [1])), TypeError),
+    "push-data-dict": (lambda c: push(c, {0: b"a"}), TypeError),
+    "push-data-claims-bytes": (lambda c: push(c, _ClaimsBytes()), TypeError),
+    "push-path-claims-str": (lambda c: push_to(c, _ClaimsStr()), TypeError),
     "push-mtime-text": (lambda c: push(c, mtime="1"), TypeError),
     "push-mtime-float": (lambda c: push(c, mtime=1.5), TypeError),
     "push-mode-text": (lambda c: push(c, mode="1"), ValueError),
@@ -280,3 +310,78 @@ def test_a_number_by_index_alone_is_for_reading_only(
         shell(client_for(server, _IndexOnly()))
     assert (connections, server.requests) == ([], [])
     assert shell(client_for(server), _IndexOnly()) == b"ok\n"
+
+
+@pytest.mark.parametrize(
+    ("port", "error"),
+    [
+        (0, ValueError),
+        (65536, ValueError),
+        (-1, ValueError),
+        ("5037", TypeError),
+        (5037.0, TypeError),
+        (True, TypeError),
+        (None, TypeError),
+    ],
+)
+def test_a_server_address_needs_a_port_from_1_to_65535(port, error) -> None:
+    with pytest.raises(error):
+        ServerAddress("127.0.0.1", port)
+
+
+@pytest.mark.parametrize("host", [5, None, b"127.0.0.1"])
+def test_a_server_address_needs_a_text_host(host) -> None:
+    with pytest.raises(TypeError):
+        ServerAddress(host, 5037)
+
+
+@pytest.mark.parametrize("port", [1, 5037, 65535])
+def test_a_server_address_takes_every_usable_port(port) -> None:
+    assert ServerAddress("127.0.0.1", port).port == port
+
+
+def test_a_port_is_checked_by_its_value_not_by_how_it_compares() -> None:
+    with pytest.raises(ValueError, match="70000"):
+        ServerAddress("127.0.0.1", _Claims(70000))
+    address = ServerAddress("127.0.0.1", _Refuses(5037))
+    assert type(address.port) is int
+    assert address == ServerAddress("127.0.0.1", 5037)
+
+
+def test_a_host_that_claims_to_be_a_str_is_refused() -> None:
+    with pytest.raises(TypeError):
+        ServerAddress(_ClaimsStr(), 5037)  # ty: ignore[invalid-argument-type]
+
+
+class _Refuses(int):
+    """A number that says it is neither as large nor as small as asked."""
+
+    def __ge__(self, _other: object) -> bool:
+        return False
+
+    def __le__(self, _other: object) -> bool:
+        return False
+
+    def __eq__(self, _other: object) -> bool:
+        return True
+
+    __hash__ = int.__hash__
+
+
+class _Port(IntEnum):
+    ADB = 5037
+
+
+def test_a_server_address_takes_a_named_port() -> None:
+    assert str(ServerAddress("127.0.0.1", _Port.ADB)) == "tcp:127.0.0.1:5037"
+
+
+def test_wrong_push_arguments_do_not_reach_the_last_check(
+    server: FakeAdbServer,
+) -> None:
+    called: list[bool] = []
+    client = client_for(server)
+    for path, data in ((PATH, ""), (None, b"a")):
+        with pytest.raises(TypeError):
+            client.push(SERIAL, path, data, _before_send=lambda: called.append(True))  # ty: ignore[invalid-argument-type]
+    assert called == []

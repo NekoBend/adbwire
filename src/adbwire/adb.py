@@ -164,8 +164,22 @@ class ServerAddress:
     is_default: bool = False
 
     def __post_init__(self) -> None:
-        # Normalizes "localhost"; the field is frozen, so set it directly.
-        object.__setattr__(self, "host", _literal_host(self.host, "adb server address"))
+        # type() and not isinstance(): an object may claim another class.
+        if not issubclass(type(self.host), str):
+            msg = f"host must be a string, not {type(self.host).__name__}"
+            raise TypeError(msg)
+        if issubclass(type(self.port), bool) or not issubclass(type(self.port), int):
+            msg = f"port must be an int, not {type(self.port).__name__}"
+            raise TypeError(msg)
+        # A plain int: a subclass may compare, or equal DEFAULT_SERVER, as it likes.
+        port = int.__index__(self.port)
+        if not 1 <= port <= 65535:
+            msg = f"invalid port {port} (expected 1-65535)"
+            raise ValueError(msg)
+        # Normalizes "localhost"; the fields are frozen, so set them directly.
+        host = _literal_host(self.host, "adb server address")
+        for name, value in (("host", host), ("port", port)):
+            object.__setattr__(self, name, value)
 
     def __str__(self) -> str:
         host = f"[{self.host}]" if ":" in self.host else self.host
@@ -727,6 +741,76 @@ def _read_to_eof(sock: socket.socket, request: str, limit: int | None = None) ->
     return bytes(output)
 
 
+def _as_bytes(view: memoryview) -> memoryview:
+    """The bytes of `view`, so that its length counts bytes and not items of
+    another size; copied only when the view cannot show them itself."""
+    try:
+        return view.cast("B")
+    except (TypeError, ValueError):  # with gaps, empty, or of a foreign format
+        return memoryview(view.tobytes())
+
+
+def _add_data(frames: list[bytes], data: bytes | bytearray | memoryview) -> None:
+    """Add the content of a file to `frames`, in the pieces that the sync
+    service takes; this frame keeps nothing of it (see `_push_content`)."""
+    piece: bytes | bytearray | memoryview = b""
+    try:
+        for start in range(0, len(data), SYNC_CHUNK):
+            piece = data[start : start + SYNC_CHUNK]
+            frames.append(b"DATA" + len(piece).to_bytes(4, "little") + piece)
+    finally:
+        del data, piece
+
+
+def _push_content(
+    remote_path: str, data: bytes | bytearray | memoryview, mode: int, mtime: int
+) -> bytes:
+    """Check the arguments of a push and return all that is sent for it.
+
+    Nothing of `data` is left in this frame when it raises: a view of it that
+    an error's traceback keeps would stop the caller from closing or resizing
+    the buffer behind it, and a copy would live as long as the error.
+    """
+    frames: list[bytes] | None = None
+    try:
+        # type() and not isinstance(): an object may claim another class.
+        if not issubclass(type(remote_path), str):
+            msg = f"remote_path must be a string, not {type(remote_path).__name__}"
+            raise TypeError(msg)
+        if not issubclass(type(data), (bytes, bytearray, memoryview)):
+            # Checked here, not by the frames: empty text would send an empty file.
+            msg = (
+                "data must be bytes, bytearray or memoryview,"
+                f" not {type(data).__name__}"
+            )
+            raise TypeError(msg)
+        if (
+            not remote_path.startswith("/")
+            or any(char in remote_path for char in ",\n\0")
+            or len(remote_path.encode("utf-8")) > MAX_REMOTE_PATH
+        ):
+            shown = ascii(remote_path[:80])
+            msg = (
+                f"not a device file path: {shown} (it must start with /, have no"
+                f" comma, line feed or NUL, and be at most {MAX_REMOTE_PATH} bytes)"
+            )
+            raise ValueError(msg)
+        spec = f"{remote_path},{mode:d}".encode()
+        done = b"DONE" + (mtime & 0xFFFFFFFF).to_bytes(4, "little")
+        frames = [b"SEND" + len(spec).to_bytes(4, "little") + spec]
+        if issubclass(type(data), memoryview):
+            with memoryview(data) as given, _as_bytes(given) as view:
+                _add_data(frames, view)
+        else:
+            _add_data(frames, data)
+        frames.append(done)
+        return b"".join(frames)
+    finally:
+        del data
+        if frames is not None:
+            frames.clear()
+
+
 def _read_length_prefixed(sock: socket.socket, request: str) -> bytes:
     length = _parse_hex4(_read_exact(sock, 4, request))
     if length is None:
@@ -1057,7 +1141,7 @@ class AdbClient:
         self,
         serial: str,
         remote_path: str,
-        data: bytes,
+        data: bytes | bytearray | memoryview,
         *,
         mode: int = 0o100600,
         mtime: int = 0,
@@ -1077,52 +1161,47 @@ class AdbClient:
                 the device's text), or the protocol broke.
         """
         request = "sync:"
-        if (
-            not remote_path.startswith("/")
-            or any(char in remote_path for char in ",\n\0")
-            or len(remote_path.encode("utf-8")) > MAX_REMOTE_PATH
-        ):
-            shown = ascii(remote_path[:80])
-            msg = (
-                f"not a device file path: {shown} (it must start with /, have no"
-                f" comma, line feed or NUL, and be at most {MAX_REMOTE_PATH} bytes)"
-            )
-            raise ValueError(msg)
-        spec = f"{remote_path},{mode:d}".encode()
-        # Built before connecting: data or a time of a wrong type sends nothing.
-        frames = [b"SEND" + len(spec).to_bytes(4, "little") + spec]
-        for start in range(0, len(data), SYNC_CHUNK):
-            piece = data[start : start + SYNC_CHUNK]
-            frames.append(b"DATA" + len(piece).to_bytes(4, "little") + piece)
-        frames.append(b"DONE" + (mtime & 0xFFFFFFFF).to_bytes(4, "little"))
-        content = b"".join(frames)
-        with self._open_service(serial, request, transport_id, _before_send) as sock:
-            try:
-                sock.sendall(content)
-            except OSError as exc:
-                msg = f"sending to the adb server failed: {exc}"
-                raise AdbError(msg, details={"request": request}) from exc
-            status = _read_exact(sock, 8, request)
-            if status[:4] == b"OKAY":
-                if status[4:] != bytes(4):
-                    msg = "adb server sent a sync reply with a length other than 0"
-                    raise AdbError(msg, details={"request": request})
-                with contextlib.suppress(OSError):
-                    sock.sendall(b"QUIT" + bytes(4))
-                return
-            if status[:4] == b"FAIL":
-                size = int.from_bytes(status[4:], "little")
-                if size > 4096:
-                    msg = "adb server sent an invalid sync failure"
-                    raise AdbError(msg, details={"request": request})
-                message = _read_exact(sock, size, request).decode("utf-8", "replace")
-                shown = _shown(message)
+        # Built before connecting: a wrong argument sends nothing.
+        try:
+            content = _push_content(remote_path, data, mode, mtime)
+        finally:
+            del data  # see `_push_content`
+        try:
+            with self._open_service(
+                serial, request, transport_id, _before_send
+            ) as sock:
+                try:
+                    sock.sendall(content)
+                except OSError as exc:
+                    msg = f"sending to the adb server failed: {exc}"
+                    raise AdbError(msg, details={"request": request}) from exc
+                status = _read_exact(sock, 8, request)
+                if status[:4] == b"OKAY":
+                    if status[4:] != bytes(4):
+                        msg = "adb server sent a sync reply with a length other than 0"
+                        raise AdbError(msg, details={"request": request})
+                    with contextlib.suppress(OSError):
+                        sock.sendall(b"QUIT" + bytes(4))
+                    return
+                if status[:4] == b"FAIL":
+                    size = int.from_bytes(status[4:], "little")
+                    if size > 4096:
+                        msg = "adb server sent an invalid sync failure"
+                        raise AdbError(msg, details={"request": request})
+                    message = _read_exact(sock, size, request).decode(
+                        "utf-8", "replace"
+                    )
+                    shown = _shown(message)
+                    raise AdbError(
+                        f"the device refused the file: {shown}",
+                        details={"request": request, "message": message},
+                    )
+                msg = "adb server sent an unknown sync status"
                 raise AdbError(
-                    f"the device refused the file: {shown}",
-                    details={"request": request, "message": message},
+                    msg, details={"request": request, "status": status.hex()}
                 )
-            msg = "adb server sent an unknown sync status"
-            raise AdbError(msg, details={"request": request, "status": status.hex()})
+        finally:
+            del content  # an error that is kept would keep the whole file
 
     def _host_query(self, request: str) -> bytes:
         with self._connect() as sock:

@@ -62,16 +62,16 @@ Failures passed to the caller raise a subclass of `adbwire.errors.AdbwireError`,
 
 A malformed address, or an `adb` argument that names no usable file, is a `ValueError` and not an `AdbwireError`. When adbwire read the value from an environment variable, the error is `AdbVariableError`, a `ValueError` with the variable's name in `variable`.
 
-adbwire is a low-level client and checks arguments only partly, so pass the documented types and ranges. For `AdbClient`, `ServerAddress` and `push`, a value of a wrong type or range may raise another exception, or be sent as Python formats it: the command `b"true"` is sent as the text `b'true'`.
+adbwire is a low-level client and checks arguments only partly, so pass the documented types and ranges. For `AdbClient` and `push`, a value of a wrong type or range may raise another exception, or be sent as Python formats it: the command `b"true"` is sent as the text `b'true'`.
 
 - An `AdbClient` request does not connect when its command, or the serial that it selects the device by, is too long for the adb protocol or cannot be written as UTF-8, or when its `transport_id` is neither an `int` nor `None`.
+- `push` takes the content of a file only as `bytes`, `bytearray` or `memoryview`, and its path only as a `str`. Anything else, another buffer such as `array("B")` included, is a `TypeError` before the server is contacted.
+- `ServerAddress` takes a `str` as its host and an `int` from 1 to 65535, but no `bool`, as its port. A wrong type is a `TypeError`, a port out of range a `ValueError`, when the address is made.
 - Making a device object checks the types of `serial`, `start_server` and `pin`, the address and the `adb` argument before it contacts the server.
 - A pinned device object checks its pin before each request, so there a wrong argument can surface after contact with the server or the device.
 
 Some wrong values are not refused and can do harm:
 
-- `push` with empty `data` that is not bytes, such as `""`, sends an empty file, which replaces an existing one.
-- `push` sends a buffer whose items are wider than one byte with a wrong length.
 - `push` takes `mtime` modulo 2**32, so `-1` is sent as 4294967295.
 - `AdbClient(start_server=...)` takes any true value, such as the string `"false"`, as permission to start the server.
 

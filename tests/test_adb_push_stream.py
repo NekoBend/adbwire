@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import ctypes
+import io
 import threading
+import tracemalloc
 from typing import TYPE_CHECKING
 
 import pytest
 
+from adbwire import adb
 from adbwire.adb import SYNC_CHUNK, AdbClient, ServerAddress
 from adbwire.errors import AdbError, DeviceNotFoundError
 
@@ -263,3 +267,189 @@ def test_a_long_line_that_arrives_whole_with_its_line_feed_is_refused(server):
         pytest.raises(AdbError, match="line over"),
     ):
         stream.read_line()
+
+
+@pytest.mark.parametrize("kind", [bytearray, memoryview])
+def test_push_takes_bytes_of_another_kind(server, kind):
+    client_for(server).push(SERIAL, PATH, kind(b"abc"))
+    assert [(p.data, p.chunks) for p in server.pushes] == [(b"abc", (3,))]
+
+
+def test_push_counts_the_bytes_of_a_view_with_wider_items(server):
+    data = bytes(range(8))
+    client_for(server).push(SERIAL, PATH, memoryview(data).cast("I"))
+    assert [(p.data, p.chunks) for p in server.pushes] == [(data, (8,))]
+
+
+class _BytesClaimingAView(bytes):
+    __class__ = memoryview  # type: ignore[assignment]
+
+
+def test_push_sends_bytes_that_claim_to_be_a_view_as_they_are(server):
+    client_for(server).push(SERIAL, PATH, _BytesClaimingAView(b"abc"))
+    assert [(p.data, p.chunks) for p in server.pushes] == [(b"abc", (3,))]
+
+
+@pytest.mark.parametrize(
+    "view",
+    [
+        memoryview(bytes(range(16)))[::2],
+        memoryview(bytes(range(16)))[::-1],
+        memoryview(ctypes.c_uint32(1)),
+        memoryview(bytes(range(16))).cast("I")[::2],
+        memoryview(bytes(range(16))).cast("B", (4, 4)),
+        memoryview((ctypes.c_uint32 * 2)(1, 2)),
+        memoryview(b""),
+        memoryview(b"").cast("I"),
+        memoryview(bytearray(b"abc")).toreadonly(),
+    ],
+    ids=[
+        "gaps",
+        "backwards",
+        "one_value",
+        "wide_gaps",
+        "table",
+        "ctypes",
+        "empty",
+        "empty_wide",
+        "read_only",
+    ],
+)
+def test_push_sends_the_bytes_of_every_view(server, view):
+    client_for(server).push(SERIAL, PATH, view)
+    (push,) = server.pushes
+    assert push.data == view.tobytes()
+    assert sum(push.chunks) == len(view.tobytes())
+
+
+def test_push_splits_a_wide_view_at_the_sync_limit(server):
+    data = bytes(range(256)) * (SYNC_CHUNK // 256 + 1)
+    client_for(server).push(SERIAL, PATH, memoryview(data).cast("I"))
+    (push,) = server.pushes
+    assert push.data == data
+    assert push.chunks == (SYNC_CHUNK, 256)
+
+
+def test_a_view_is_not_copied_before_it_is_split():
+    data = bytes(1000)
+    shown = adb._as_bytes(memoryview(data).cast("I"))
+    assert isinstance(shown, memoryview)
+    assert shown.obj is data
+
+
+@pytest.mark.parametrize("size", [0, 3, SYNC_CHUNK + 1])
+def test_a_refused_push_keeps_no_hold_of_the_data(server, size):
+    server.fail_pushes("Read-only file system")
+    client = client_for(server)
+    source = io.BytesIO(b"x" * size)
+    # The traceback is kept in `caught` while the buffer is closed.
+    with (
+        pytest.raises(AdbError) as caught,
+        source,
+        source.getbuffer() as view,
+    ):
+        client.push(SERIAL, PATH, view)
+    assert caught.value.details["message"] == "Read-only file system"
+    data = bytearray(b"x" * size)
+    with pytest.raises(AdbError):
+        client.push(SERIAL, PATH, data)
+    data.append(1)  # BufferError while something holds a view of it
+
+
+@pytest.mark.parametrize(
+    ("path", "more"),
+    [
+        (PATH, {}),
+        (PATH, {"mtime": "1"}),
+        (PATH, {"mode": "1"}),
+        ("relative", {}),
+        (None, {}),
+    ],
+    ids=["by_the_device", "mtime", "mode", "path", "path_type"],
+)
+def test_a_refused_push_keeps_no_hold_of_a_view_made_for_it(server, path, more):
+    server.fail_pushes("Read-only file system")
+    client = client_for(server)
+    source = io.BytesIO(b"header" + b"x" * SYNC_CHUNK)
+    caught: list[Exception] = []
+    with source:
+        with source.getbuffer() as view:
+            try:
+                client.push(SERIAL, path, view[6:], **more)
+            except (AdbError, TypeError, ValueError) as error:
+                caught.append(error)  # with its traceback
+        source.write(b"longer than before" * SYNC_CHUNK)  # resizes the buffer
+    assert len(caught) == 1
+
+
+class _Stop(Exception):  # noqa: N818
+    """Ends the building of what is sent, as a lack of memory could."""
+
+
+class _StopsAtTheEnd(list):
+    """Takes one piece of data, then fails."""
+
+    def append(self, frame) -> None:
+        if len(self) == 2:
+            raise _Stop
+        super().append(frame)
+
+
+def test_building_that_fails_keeps_no_hold_of_the_data() -> None:
+    source = io.BytesIO(b"x" * (2 * SYNC_CHUNK))
+    kept: list[Exception] = []
+    with source, source.getbuffer() as view:
+        frames = _StopsAtTheEnd([b"SEND"])
+        try:
+            adb._add_data(frames, view[6:])
+        except _Stop as error:
+            kept.append(error)
+    assert source.closed  # BufferError while something holds a view of it
+    assert len(kept) == 1
+
+
+@pytest.mark.parametrize("more", [{"transport_id": "7"}, {"mtime": "1"}, {}])
+def test_the_error_of_a_push_keeps_no_copy_of_the_file(server, more):
+    if tracemalloc.is_tracing():
+        pytest.skip("memory is traced already (-X tracemalloc)")
+    server.fail_pushes("Read-only file system")
+    client = client_for(server)
+    data = b"x" * (32 * SYNC_CHUNK)
+    kept: list[Exception] = []
+    tracemalloc.start()
+    try:
+        try:
+            client.push(SERIAL, PATH, data, **more)
+        except (AdbError, TypeError) as error:
+            kept.append(error)  # with its traceback
+        held = tracemalloc.get_traced_memory()[0]
+    finally:
+        tracemalloc.stop()
+    assert len(kept) == 1
+    # The fake server, in this process, keeps what it was sent.
+    received = sum(len(push.data) for push in server.pushes)
+    assert held < received + len(data) // 2
+
+
+class _Part(bytes):
+    """Three bytes of a longer store, as a bytes subclass may show itself."""
+
+    def __len__(self) -> int:
+        return 3
+
+    def __getitem__(self, key):
+        return bytes(self)[:3][key]
+
+    def __bytes__(self) -> bytes:
+        return b"abc"
+
+
+def test_a_bytes_subclass_is_sent_as_it_shows_itself(server):
+    client_for(server).push(SERIAL, PATH, _Part(b"abc-and-more"))
+    assert [(p.data, p.chunks) for p in server.pushes] == [(b"abc", (3,))]
+
+
+def test_the_view_of_the_caller_stays_usable(server):
+    view = memoryview(b"abc")
+    client_for(server).push(SERIAL, PATH, view)
+    assert view.tobytes() == b"abc"

@@ -56,6 +56,9 @@ __all__ = [
 
 DEFAULT_PORT: Final = 5037
 MAX_OUTPUT_BYTES: Final = 64 * 1024 * 1024
+# The most output of a command whose answer is a few short lines (a property,
+# the identity of a device).
+MAX_SHORT_OUTPUT_BYTES: Final = 64 * 1024
 START_SERVER_TIMEOUT: Final = 30.0
 # How long to keep retrying the connection after `adb start-server`.
 START_RETRY_SECONDS: Final = 5.0
@@ -701,24 +704,26 @@ def _read_exact(sock: socket.socket, size: int, request: str | None = None) -> b
     return b"".join(chunks)
 
 
-def _read_to_eof(sock: socket.socket, request: str) -> bytes:
-    """Read until the server closes the connection, bounded by the size limit."""
-    chunks: list[bytes] = []
-    total = 0
+def _read_to_eof(sock: socket.socket, request: str, limit: int | None = None) -> bytes:
+    """Read until the server closes the connection, at most `limit` bytes
+    (`MAX_OUTPUT_BYTES` when None)."""
+    limit = MAX_OUTPUT_BYTES if limit is None else limit
+    # One buffer: a list of pieces costs far more than its bytes when each
+    # piece is small.
+    output = bytearray()
     try:
         while chunk := _recv(sock, 65536):
-            total += len(chunk)
-            if total > MAX_OUTPUT_BYTES:
-                msg = f"output from the device is larger than {MAX_OUTPUT_BYTES} bytes"
+            if len(output) + len(chunk) > limit:
+                msg = f"output from the device is larger than {limit} bytes"
                 raise AdbError(msg, details={"request": request})
-            chunks.append(chunk)
+            output += chunk
     except TimeoutError as exc:
         message = "timed out reading output from the adb server"
         raise _timeout_error(message, sock, request, stage="output") from exc
     except OSError as exc:
         msg = f"connection to the adb server failed: {exc}"
         raise AdbError(msg, details={"request": request}) from exc
-    return b"".join(chunks)
+    return bytes(output)
 
 
 def _read_length_prefixed(sock: socket.socket, request: str) -> bytes:
@@ -979,6 +984,7 @@ class AdbClient:
         transport_id: int | None = None,
         _before_send: Callable[[], None] | None = None,
         _no_start: bool = False,
+        _max_output: int | None = None,
     ) -> bytes:
         """Run `command` on the device with the ``shell:`` service.
 
@@ -992,6 +998,8 @@ class AdbClient:
         before the service request is written, and stops the request by
         raising. `_no_start`, also uiprobe's own, refuses to start an adb
         server for this request (``start_skipped`` ``in_launch``).
+        `_max_output`, uiprobe's own too, is the most output taken, instead of
+        `MAX_OUTPUT_BYTES`.
         """
         return self._device_service(
             serial,
@@ -1000,6 +1008,7 @@ class AdbClient:
             transport_id,
             _before_send,
             no_start=_no_start,
+            max_output=_max_output,
         )
 
     def exec_out(
@@ -1167,6 +1176,7 @@ class AdbClient:
         before_send: Callable[[], None] | None = None,
         *,
         no_start: bool = False,
+        max_output: int | None = None,
     ) -> bytes:
         # A wrong argument is refused before the server is contacted: an error
         # after the request would look as if nothing had been sent.
@@ -1186,7 +1196,7 @@ class AdbClient:
                 raise _fail(service, message)
             if read_timeout is not None:
                 sock.settimeout(read_timeout)
-            return _read_to_eof(sock, service)
+            return _read_to_eof(sock, service, max_output)
 
     def _check_timeout(self, timeout: float) -> None:
         """Raise what ``settimeout(timeout)`` raises, without a connection.

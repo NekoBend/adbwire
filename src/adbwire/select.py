@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Final, NamedTuple
 
 from adbwire.adb import (
+    MAX_SHORT_OUTPUT_BYTES,
     AdbClient,
     DeviceInfo,
     ascii_int,
@@ -252,7 +253,9 @@ class DeviceDetails:
 def _getprop(client: AdbClient, serial: str, name: str) -> str | None:
     """Return a device property, or None when it cannot be read."""
     try:
-        raw = client.shell(serial, quote_args("getprop", name))
+        raw = client.shell(
+            serial, quote_args("getprop", name), _max_output=MAX_SHORT_OUTPUT_BYTES
+        )
     except AdbwireError:
         return None
     return raw.decode("utf-8", errors="replace").strip()
@@ -289,7 +292,8 @@ def device_details(
 
 def _parse_identity(text: str) -> DeviceIdentity | None:
     """Read the answer to `IDENTITY_COMMAND`; None unless it has four lines."""
-    lines = text.split("\n")
+    # At most one part more than wanted: what follows is not split.
+    lines = text.split("\n", len(DeviceIdentity._fields))
     if lines and lines[-1] == "":
         lines.pop()
     if len(lines) != len(DeviceIdentity._fields):

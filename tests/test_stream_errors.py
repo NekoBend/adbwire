@@ -9,7 +9,6 @@ from adbwire import adb
 from adbwire.adb import STREAM_RESET, ExecStream
 from adbwire.errors import AdbError
 
-
 START = 100.0
 
 

@@ -1126,8 +1126,9 @@ class AdbClient:
         server for this request (``start_skipped`` ``in_launch``).
         `_max_output`, uiprobe's own too, is for a command that answers with a
         few short lines: the most output taken, instead of `MAX_OUTPUT_BYTES`,
-        and the client's timeout then counts for the whole request. It is not
-        for use together with `timeout`.
+        and the client's timeout is then one limit for reading the server's
+        two answers and the output up to its end. It is not for use together
+        with `timeout`.
         """
         return self._device_service(
             serial,
@@ -1167,9 +1168,9 @@ class AdbClient:
 
         Unlike `exec_out` this returns at once with an `ExecStream`, through
         which input can be sent and output read while the command runs. The
-        caller must close it. `timeout` is the silence `ExecStream.read_line`
-        allows by default (the client's timeout when None); `transport_id` and
-        `_before_send` are as for `shell`.
+        caller must close it. `timeout` is the time that one call of
+        `ExecStream.read_line` can take by default (the client's timeout when
+        None); `transport_id` and `_before_send` are as for `shell`.
         """
         service = f"exec:{_plain_text(command, 'command')}"
         if timeout is not None:

@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 SERIAL = "emulator-5554"
 START = 100.0  # the clock does not start at 0: a duration must not pass for a time
-GAP = 0.5  # seconds between two pieces
+GAP = 0.625  # seconds between two pieces; TIMEOUT falls between two of them
 TIMEOUT = 2.0  # of the client
 
 
@@ -117,8 +117,8 @@ def test_a_short_answer_ends_after_the_timeout_in_all(
         (AdbClient.server_version, b"OKAY000800000029", 8, None),
         (AdbClient.server_version, b"FAIL0008too slow", 8, None),
         (short_shell, b"OKAYOKAY1\n", 3, None),
-        (short_shell, b"OKAYOKAYlong enough\n", 8, "output"),
-        (short_shell, b"OKAYOKAY1\n\n", 11, "output"),
+        (short_shell, b"OKAYOKAYlong enough\n", 6, "output"),
+        (short_shell, b"OKAYOKAY1\n", 7, "output"),
     ],
     ids=["length", "payload", "refusal", "second_answer", "output", "end"],
 )
@@ -130,9 +130,6 @@ def test_the_limit_holds_at_every_step(
     stage: str | None,
 ) -> None:
     client, sock = client_with(monkeypatch, answer, quick)
-    if quick == len(answer):
-        sock.arrives = START + 50  # the connection stays open
-        sock.timeout = TIMEOUT
     with pytest.raises(AdbError) as caught:
         ask(client)
     assert caught.value.details["reason"] == "timeout"

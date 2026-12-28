@@ -741,13 +741,31 @@ def _read_to_eof(sock: socket.socket, request: str, limit: int | None = None) ->
     return bytes(output)
 
 
-def _as_bytes(view: memoryview) -> memoryview | bytes:
+def _as_bytes(view: memoryview) -> memoryview:
     """The bytes of `view`, so that its length counts bytes and not items of
     another size; copied only when the view cannot show them itself."""
     try:
         return view.cast("B")
     except (TypeError, ValueError):  # with gaps, empty, or of a foreign format
-        return view.tobytes()
+        return memoryview(view.tobytes())
+
+
+def _file_frames(
+    spec: bytes, data: bytes | bytearray | memoryview, mtime: int
+) -> bytes:
+    """What the sync service is sent for one file.
+
+    Every view of `data` made here is released, also when this raises: a view
+    kept by the traceback of an error would stop the caller from closing or
+    resizing the buffer behind `data`.
+    """
+    frames = [b"SEND" + len(spec).to_bytes(4, "little") + spec]
+    with memoryview(data) as given, _as_bytes(given) as view:
+        for start in range(0, len(view), SYNC_CHUNK):
+            with view[start : start + SYNC_CHUNK] as piece:
+                frames.append(b"DATA" + len(piece).to_bytes(4, "little") + piece)
+    frames.append(b"DONE" + (mtime & 0xFFFFFFFF).to_bytes(4, "little"))
+    return b"".join(frames)
 
 
 def _read_length_prefixed(sock: socket.socket, request: str) -> bytes:
@@ -1122,16 +1140,9 @@ class AdbClient:
                 f" comma, line feed or NUL, and be at most {MAX_REMOTE_PATH} bytes)"
             )
             raise ValueError(msg)
-        if issubclass(type(data), memoryview):
-            data = _as_bytes(memoryview(data))
         spec = f"{remote_path},{mode:d}".encode()
-        # Built before connecting: data or a time of a wrong type sends nothing.
-        frames = [b"SEND" + len(spec).to_bytes(4, "little") + spec]
-        for start in range(0, len(data), SYNC_CHUNK):
-            piece = data[start : start + SYNC_CHUNK]
-            frames.append(b"DATA" + len(piece).to_bytes(4, "little") + piece)
-        frames.append(b"DONE" + (mtime & 0xFFFFFFFF).to_bytes(4, "little"))
-        content = b"".join(frames)
+        # Built before connecting: a time of a wrong type sends nothing.
+        content = _file_frames(spec, data, mtime)
         with self._open_service(serial, request, transport_id, _before_send) as sock:
             try:
                 sock.sendall(content)

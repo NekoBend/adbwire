@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import io
 import threading
 from typing import TYPE_CHECKING
 
@@ -292,6 +293,8 @@ def test_push_sends_bytes_that_claim_to_be_a_view_as_they_are(server):
     "view",
     [
         memoryview(bytes(range(16)))[::2],
+        memoryview(bytes(range(16)))[::-1],
+        memoryview(ctypes.c_uint32(1)),
         memoryview(bytes(range(16))).cast("I")[::2],
         memoryview(bytes(range(16))).cast("B", (4, 4)),
         memoryview((ctypes.c_uint32 * 2)(1, 2)),
@@ -299,7 +302,17 @@ def test_push_sends_bytes_that_claim_to_be_a_view_as_they_are(server):
         memoryview(b"").cast("I"),
         memoryview(bytearray(b"abc")).toreadonly(),
     ],
-    ids=["gaps", "wide_gaps", "table", "ctypes", "empty", "empty_wide", "read_only"],
+    ids=[
+        "gaps",
+        "backwards",
+        "one_value",
+        "wide_gaps",
+        "table",
+        "ctypes",
+        "empty",
+        "empty_wide",
+        "read_only",
+    ],
 )
 def test_push_sends_the_bytes_of_every_view(server, view):
     client_for(server).push(SERIAL, PATH, view)
@@ -321,3 +334,37 @@ def test_a_view_is_not_copied_before_it_is_split():
     shown = adb._as_bytes(memoryview(data).cast("I"))
     assert isinstance(shown, memoryview)
     assert shown.obj is data
+
+
+@pytest.mark.parametrize("size", [0, 3, SYNC_CHUNK + 1])
+def test_a_refused_push_keeps_no_hold_of_the_data(server, size):
+    server.fail_pushes("Read-only file system")
+    client = client_for(server)
+    source = io.BytesIO(b"x" * size)
+    # The traceback is kept in `caught` while the buffer is closed.
+    with (
+        pytest.raises(AdbError) as caught,
+        source,
+        source.getbuffer() as view,
+    ):
+        client.push(SERIAL, PATH, view)
+    assert caught.value.details["message"] == "Read-only file system"
+    data = bytearray(b"x" * size)
+    with pytest.raises(AdbError):
+        client.push(SERIAL, PATH, data)
+    data.append(1)  # BufferError while something holds a view of it
+
+
+def test_a_push_that_is_refused_here_keeps_no_hold_of_the_data(server):
+    data = bytearray(b"abc")
+    with pytest.raises(TypeError) as caught:
+        client_for(server).push(SERIAL, PATH, data, mtime="1")  # ty: ignore[invalid-argument-type]
+    data.append(1)
+    assert caught.type is TypeError
+    assert server.requests == []
+
+
+def test_the_view_of_the_caller_stays_usable(server):
+    view = memoryview(b"abc")
+    client_for(server).push(SERIAL, PATH, view)
+    assert view.tobytes() == b"abc"

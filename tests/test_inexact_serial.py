@@ -169,11 +169,22 @@ def test_the_pin_does_not_follow_a_device_that_only_looks_the_same(
     assert selected(NEW) not in phone.asked
 
 
-def test_a_device_that_only_looks_the_same_beside_it_changes_nothing(
+def test_the_pin_does_not_move_when_its_number_goes_to_one_that_looks_the_same(
     phone: Phone, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    device, _ = pinned(phone, phone.to_list((TRANSPORT, "device"), (NEW, "device")))
+    phone.listed()
+    only_looks_so(monkeypatch, device, TRANSPORT)
+    refused(lambda: read(device), DEVICE_CHANGED)
+    assert set(phone.asked) == {LISTING}
+
+
+@pytest.mark.parametrize("state", ["device", "unauthorized"])
+def test_a_device_that_only_looks_the_same_beside_it_changes_nothing(
+    phone: Phone, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
     device, _ = pinned(phone)
-    phone.listed((TRANSPORT, "device"), (NEW, "device"))
+    phone.listed((TRANSPORT, "device"), (NEW, state))
     only_looks_so(monkeypatch, device, NEW)
     assert send(device) == "ok\n"
     assert selected(NEW) not in phone.asked

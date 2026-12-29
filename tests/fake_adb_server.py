@@ -10,6 +10,7 @@ the ``sync:`` service (files sent with SEND are kept in `pushes`) and an
 
 from __future__ import annotations
 
+import contextlib
 import re
 import socket
 import socketserver
@@ -17,7 +18,7 @@ import struct
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self, cast
 
@@ -99,6 +100,12 @@ class Push:
     chunks: tuple[int, ...]
 
 
+# How often a stream that waits for input looks whether the server stops.
+_STOP_SLICE = 0.05
+# How long `FakeAdbServer.stop` lets a stream end whose client is done.
+_STREAM_GRACE = 1.0
+
+
 class Stream:
     """The device side of an open ``exec:`` service with input and output.
 
@@ -112,6 +119,23 @@ class Stream:
         self._stop = stop
         self._pending = b""
         self.eof = False
+
+    def _recv(self) -> bytes:
+        """Some input, or nothing when it ended or the server stops.
+
+        It looks for the stop itself: on Windows a read that has begun does not
+        always end when another thread shuts the socket down.
+        """
+        self._sock.settimeout(_STOP_SLICE)
+        try:
+            while not self._stop.is_set():
+                try:
+                    return self._sock.recv(4096)
+                except TimeoutError:
+                    continue
+            return b""
+        finally:
+            self._sock.settimeout(None)
 
     def send(self, data: bytes) -> None:
         """Print `data` as the command's output."""
@@ -128,7 +152,7 @@ class Stream:
     def read_line(self) -> bytes | None:
         """Read the input up to a line feed (not included); None at its end."""
         while b"\n" not in self._pending:
-            chunk = self._sock.recv(4096)
+            chunk = self._recv()
             if not chunk:
                 self.eof = True
                 rest, self._pending = self._pending, b""
@@ -411,8 +435,10 @@ class _Handler(socketserver.BaseRequestHandler):
             return False
         for matcher, handler in fake._streams.get(serial, []):
             if _matches(matcher, command):
-                self._send(fake, OKAY)
-                handler(Stream(self.request, fake._stop))
+                # Known before the client can go on and stop the server.
+                with fake._stream(f"{request} on {serial}"):
+                    self._send(fake, OKAY)
+                    handler(Stream(self.request, fake._stop))
                 return True
         return False
 
@@ -545,6 +571,9 @@ class FakeAdbServer:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._connections: set[socket.socket] = set()
+        # The streams whose handler runs now, by a number of their own.
+        self._open_streams: dict[int, str] = {}
+        self._streams_changed = threading.Condition()
         self._server: _Server | None = None
         self._thread: threading.Thread | None = None
         # The time of the last accept and the gap before it (real clock).
@@ -807,10 +836,36 @@ class FakeAdbServer:
         self._thread.start()
         _running[self.port] = self
 
-    def stop(self) -> None:
-        """Stop the server and wait for every thread to end."""
+    @contextlib.contextmanager
+    def _stream(self, name: str) -> Generator[None]:
+        """Keep `name` among the open streams while its handler runs."""
+        with self._streams_changed:
+            number = max(self._open_streams, default=0) + 1
+            self._open_streams[number] = name
+        try:
+            yield
+        finally:
+            with self._streams_changed:
+                del self._open_streams[number]
+                self._streams_changed.notify_all()
+
+    def _streams_left_open(self) -> list[str]:
+        """The streams that do not end by themselves within `_STREAM_GRACE`."""
+        with self._streams_changed:
+            self._streams_changed.wait_for(
+                lambda: not self._open_streams, _STREAM_GRACE
+            )
+            return sorted(self._open_streams.values())
+
+    def stop(self, *, check: bool = True) -> None:
+        """Stop the server and wait for every thread to end.
+
+        A stream that a test did not close makes this fail and name it, unless
+        `check` is False. The server is stopped in either case.
+        """
         if self._server is None:
             return
+        left_open = self._streams_left_open()
         _running.pop(self.port, None)
         self._stop.set()
         self._server.shutdown()
@@ -825,6 +880,9 @@ class FakeAdbServer:
             self._thread.join()
         self._server = None
         self._thread = None
+        if check and left_open:
+            msg = f"the test left streams open (close them): {', '.join(left_open)}"
+            raise AssertionError(msg)
 
     def _note_accept(self) -> None:
         now = _perf_counter()
@@ -873,4 +931,5 @@ class FakeAdbServer:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        self.stop()
+        # Not over an error of the test itself.
+        self.stop(check=exc_type is None)

@@ -9,7 +9,8 @@ from __future__ import annotations
 import contextlib
 import socket
 import threading
-from typing import TYPE_CHECKING
+import time
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -39,7 +40,7 @@ def server() -> Iterator[FakeAdbServer]:
     try:
         yield fake
     finally:
-        fake._stop_and_report()
+        problems_of_stop(fake)  # also with a limit, when a test has failed
 
 
 def client_for(server: FakeAdbServer) -> AdbClient:
@@ -56,6 +57,21 @@ def problems_of_stop(server: FakeAdbServer) -> list[str]:
     thread.join(20)
     assert found, "the server did not stop"
     return found[0]
+
+
+def no_shutdown(server: FakeAdbServer) -> None:
+    """Let the shutdown of the handlers' connections do nothing."""
+
+    class Deaf:
+        def shutdown(self, how: int) -> None: ...
+
+    running = server._server
+    assert running is not None
+    while not running.workers:  # the client may be ahead of the accept loop
+        time.sleep(0.001)
+    running.workers[:] = [
+        (thread, cast("Any", Deaf())) for thread, _ in running.workers
+    ]
 
 
 def echo(stream: Stream) -> None:
@@ -97,16 +113,14 @@ def test_a_handler_ends_also_when_a_shutdown_does_not_wake_it(
 ) -> None:
     server.on_stream("d1", "cat", handler)
     with contextlib.closing(client_for(server).open_exec("d1", "cat")):
-        with server._lock:
-            server._connections.clear()  # so that no shutdown reaches it
+        no_shutdown(server)
         assert len(problems_of_stop(server)) == 1
 
 
 def test_a_client_that_never_asks_does_not_hold_the_stop(server: FakeAdbServer) -> None:
     with socket.create_connection(("127.0.0.1", server.port), timeout=5) as sock:
         sock.sendall(b"00")  # half of a header
-        with server._lock:
-            server._connections.clear()
+        no_shutdown(server)
         assert problems_of_stop(server) == []
 
 
@@ -118,8 +132,7 @@ def test_a_handler_that_does_not_end_is_named(
     server.on_stream("d1", "cat", waits_for(released))
     try:
         client_for(server).open_exec("d1", "cat").close()
-        (problem,) = problems_of_stop(server)
-        assert problem.startswith("a handler did not end: ")
+        assert problems_of_stop(server) == ["a handler did not end: exec:cat"]
     finally:
         released.set()
 
@@ -133,38 +146,66 @@ def test_a_stream_whose_handler_is_late_is_not_called_open(
     assert problems_of_stop(server) == []
 
 
-def test_a_stream_that_the_device_aborted_is_not_called_open(
+def test_input_that_was_not_read_does_not_hide_the_close(
     server: FakeAdbServer,
 ) -> None:
-    def abort(stream: Stream) -> None:
-        stream.abort()
-        stream._stop.wait(20)
+    def late(stream: Stream) -> None:
+        server._stop.wait(20)
+        while stream.read_line() is not None:
+            pass
 
-    server.on_stream("d1", "cat", abort)
-    with contextlib.closing(client_for(server).open_exec("d1", "cat")):
-        assert problems_of_stop(server) == []
-
-
-def test_no_stream_is_served_once_the_stop_has_begun(server: FakeAdbServer) -> None:
-    server.on_stream("d1", "cat", echo)
-    server._closing = True
-    with pytest.raises(Exception, match="closed the connection"):
-        client_for(server).open_exec("d1", "cat")
+    server.on_stream("d1", "cat", late)
+    with contextlib.closing(client_for(server).open_exec("d1", "cat")) as stream:
+        stream.send(b"one\ntwo\n")
     assert problems_of_stop(server) == []
 
 
-def test_reads_keep_the_timeout_of_the_socket() -> None:
-    left, right = socket.socketpair()
-    with left, right:
-        left.settimeout(0.2)
-        with pytest.raises(TimeoutError):
-            fake_adb_server._receive(left, 1, threading.Event())
-        right.sendall(b"ab")
-        assert fake_adb_server._receive(left, 1, threading.Event()) == b"a"
-        assert left.gettimeout() == 0.2
-        stopped = threading.Event()
-        stopped.set()
-        assert fake_adb_server._receive(left, 1, stopped) == b""
+def test_a_stream_that_the_device_aborted_is_not_called_open(
+    server: FakeAdbServer,
+) -> None:
+    opened, aborted = threading.Event(), threading.Event()
+
+    def abort(stream: Stream) -> None:
+        opened.wait(20)
+        stream.abort()
+        aborted.set()
+        stream.read_line()  # fails: the socket is closed
+
+    server.on_stream("d1", "cat", abort)
+    with contextlib.closing(client_for(server).open_exec("d1", "cat")):
+        opened.set()
+        assert aborted.wait(20)
+        assert problems_of_stop(server) == []
+
+
+def test_reads_keep_the_timeout_of_the_socket(server: FakeAdbServer) -> None:
+    seen: list[object] = []
+
+    def handler(stream: Stream) -> None:
+        stream._sock.settimeout(0.1)
+        try:
+            stream.read_line()
+        except TimeoutError:
+            seen.append("timeout")
+        seen.append(stream._sock.gettimeout())
+
+    server.on_stream("d1", "cat", handler)
+    with contextlib.closing(client_for(server).open_exec("d1", "cat")) as stream:
+        assert stream.read_line(timeout=5) is None  # the handler has ended
+    assert seen == ["timeout", 0.1]
+
+
+def test_a_server_can_start_again_after_a_stream_was_left_open(
+    server: FakeAdbServer,
+) -> None:
+    server.on_stream("d1", "cat", echo)
+    with contextlib.closing(client_for(server).open_exec("d1", "cat")):
+        assert len(problems_of_stop(server)) == 1
+    server.start()
+    with contextlib.closing(client_for(server).open_exec("d1", "cat")) as stream:
+        stream.send(b"hello\n")
+        assert stream.read_line(timeout=5) == b"hello"
+    assert problems_of_stop(server) == []
 
 
 def leave_open(left: contextlib.ExitStack, error: Exception | None) -> None:

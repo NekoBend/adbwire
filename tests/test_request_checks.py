@@ -1,0 +1,131 @@
+"""Tests of the source scanners in request_checks.py."""
+
+from __future__ import annotations
+
+import textwrap
+from typing import TYPE_CHECKING
+
+import pytest
+
+from .request_checks import computed_marks, read_only_sites, writes
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    return tmp_path
+
+
+def write(folder: Path, source: str) -> list[Path]:
+    path = folder / "a.py"
+    path.write_text(textwrap.dedent(source), encoding="utf-8")
+    return [path]
+
+
+def test_the_marks_of_every_kind_of_scope_are_counted_once(folder: Path) -> None:
+    files = write(
+        folder,
+        """
+        x._shell("a", read_only=True)
+        class C:
+            y = x._call(f, changing=False)
+            def plain(self):
+                self._shell("a", read_only=True)
+                self._shell("b", read_only=True)
+                def inner():
+                    return self._shell_text("c", read_only=True)
+                return lambda: self._shell("d", read_only=True)
+            async def later(self):
+                await self._shell("a", read_only=True)
+        """,
+    )
+    assert read_only_sites(files, folder) == {
+        ("a.py", "<module>"): 1,
+        ("a.py", "C"): 1,
+        ("a.py", "plain"): 3,
+        ("a.py", "inner"): 1,
+        ("a.py", "later"): 1,
+    }
+
+
+def test_what_is_not_marked_read_only_is_not_counted(folder: Path) -> None:
+    files = write(
+        folder,
+        """
+        def f(x):
+            x._shell("a")
+            x._shell("a", read_only=False)
+            x._call(g, changing=True)
+            x.other("a", read_only=True)
+        """,
+    )
+    assert read_only_sites(files, folder) == {}
+    assert computed_marks(files, folder) == set()
+
+
+def test_marks_behind_two_stars_are_seen(folder: Path) -> None:
+    files = write(
+        folder,
+        """
+        def written_out(x):
+            x._shell("a", **{"read_only": True})
+        def computed(x, flag):
+            x._shell("a", **{"read_only": flag})
+        def unknown(x, more):
+            x._shell("a", **more)
+        def unknown_key(x, key):
+            x._shell("a", **{key: True})
+        def nested(x, more):
+            x._shell("a", **{**more})
+        def no_request(x, more):
+            x.other("a", **more)
+        """,
+    )
+    assert read_only_sites(files, folder) == {("a.py", "written_out"): 1}
+    assert computed_marks(files, folder) == {
+        ("a.py", "computed", "read_only"),
+        ("a.py", "unknown", "**"),
+        ("a.py", "unknown_key", "**"),
+        ("a.py", "nested", "**"),
+    }
+
+
+def test_a_computed_mark_is_named_where_it_stands(folder: Path) -> None:
+    files = write(
+        folder,
+        """
+        async def outer(x, flag):
+            await x._call(f, changing=not flag)
+            def inner():
+                g(read_only=flag)
+        """,
+    )
+    assert computed_marks(files, folder) == {
+        ("a.py", "outer", "changing"),
+        ("a.py", "inner", "read_only"),
+    }
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "x._floor = 1",
+        "x._floor += 1",
+        "x._floor: int = 1",
+        "del x._floor",
+        "_floor = 1",
+        "(_floor := 1)",
+        "setattr(x, '_floor', 1)",
+        "a, x._floor = 1, 2",
+    ],
+)
+def test_every_write_of_a_name_is_found(folder: Path, line: str) -> None:
+    files = write(folder, f"def f(x):\n    {line}\nasync def g(x):\n    {line}\n")
+    assert writes("_floor", files, folder) == {("a.py", "f"), ("a.py", "g")}
+
+
+def test_a_read_of_a_name_is_no_write(folder: Path) -> None:
+    files = write(folder, "def f(x):\n    x._floor: int\n    return x._floor\n")
+    assert writes("_floor", files, folder) == set()

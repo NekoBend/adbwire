@@ -325,20 +325,25 @@ def test_a_server_that_runs_does_not_start_again(server: FakeAdbServer) -> None:
 
 
 def test_a_handler_keeps_the_stop_of_its_own_run(server: FakeAdbServer) -> None:
-    entered = threading.Event()
+    entered, replaced = threading.Event(), threading.Event()
 
     def stall(_command: str) -> Stall:
         entered.set()
+        replaced.wait(20)
         return Stall()
 
     server.on_shell("d1", "wait", stall)
-    with socket.create_connection(("127.0.0.1", server.port), timeout=5) as sock:
-        for request in (b"host:transport:d1", b"shell:wait"):
-            sock.sendall(frame(request))
-            if request.startswith(b"host"):
-                assert sock.recv(4) == b"OKAY"
+    with (
+        socket.create_connection(("127.0.0.1", server.port), timeout=5) as sock,
+        sock.makefile("rb") as answers,
+    ):
+        sock.sendall(frame(b"host:transport:d1"))
+        assert answers.read(4) == b"OKAY"
+        sock.sendall(frame(b"shell:wait"))
         assert entered.wait(20)
         server._stop = threading.Event()  # what a start after it would publish
+        replaced.set()
+        assert answers.read(4) == b"OKAY"  # the handler waits for a stop now
         assert problems_of_stop(server) == []
 
 

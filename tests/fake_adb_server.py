@@ -887,7 +887,10 @@ class FakeAdbServer:
         return f"tcp:127.0.0.1:{self.port}"
 
     def start(self) -> None:
-        """Start listening in a background thread."""
+        """Start listening in a background thread.
+
+        `start` and `stop` are for one thread, the one of the test.
+        """
         if self._server is not None:
             msg = "server is already running"
             raise RuntimeError(msg)

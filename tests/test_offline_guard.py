@@ -181,9 +181,8 @@ def os_aliases(source: str) -> list[int]:
     return [
         node.lineno
         for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.alias)
-        and node.name == "os"
-        and node.asname not in {None, "os"}
+        if isinstance(node, ast.Import)
+        and any(a.name == "os" and a.asname not in {None, "os"} for a in node.names)
     ]
 
 
@@ -860,7 +859,13 @@ def test_other_names_for_os_are_found(source):
 
 @pytest.mark.parametrize(
     "source",
-    ["import os", "import os as os", "import re as r", "from os import path as p"],
+    [
+        "import os",
+        "import os as os",
+        "import re as r",
+        "from os import path as p",
+        "from .platform import os as platform_name",
+    ],
 )
 def test_the_own_name_of_os_is_not_flagged(source):
     assert not os_aliases(source)

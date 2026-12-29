@@ -394,6 +394,10 @@ def _named_adb(value: str | os.PathLike[str], source: str, path_value: str) -> P
     if not os.access(path, os.X_OK):
         msg = f"{source}: not an executable file: {_shown(str(path))}"
         raise ValueError(msg)
+    if os.path.basename(text) in {"", "."}:  # noqa: PTH119 - `Path` drops that end
+        # A path that ends in a separator names a directory, and this is a file.
+        msg = f"{source}: not an existing file: {_shown(text)}"
+        raise ValueError(msg)
     return path.absolute()
 
 
@@ -443,9 +447,11 @@ def _search_path(path_value: str, name: str) -> Path | None:
 
     Unlike `shutil.which`, this never looks in the current directory, which
     Windows searches first, and it skips relative and empty PATH entries.
+    Quotes around an entry are removed on Windows only; elsewhere they belong to
+    the name, as for the shell.
     """
     for entry in path_value.split(os.pathsep):
-        directory = Path(entry.strip('"'))
+        directory = Path(entry.strip('"') if sys.platform == "win32" else entry)
         if not entry or not directory.is_absolute():
             continue
         candidate = directory / name
@@ -510,7 +516,9 @@ def find_adb(
 class DeviceInfo:
     """One line of ``adb devices -l``.
 
-    `serial_exact` is False when the server sent a serial that is not UTF-8.
+    `serial_exact` is False when the server sent a serial that is not UTF-8. It
+    says nothing about a plain space or a line feed in a serial, which cannot be
+    told from the end of the serial or of the line.
     `serial` then has U+FFFD where bytes could not be read. A request by it does
     not reach this device, and can reach another one whose real serial looks the
     same: use the `transport_id`, when there is one.
@@ -537,11 +545,15 @@ def ascii_int(text: str) -> int | None:
 
 
 def _split_serial(line: str) -> tuple[str, list[str]] | None:
-    """Split a ``devices -l`` line into the serial and the tokens after it."""
+    """Split a ``devices -l`` line into the serial and the tokens after it.
+
+    adb puts plain spaces behind the serial. White space of other kinds belongs
+    to it: without that, two devices could seem to have the same one.
+    """
     if no_serial := _NO_SERIAL.match(line):
         return no_serial.group(), line[no_serial.end() :].split()
-    parts = line.split()
-    return (parts[0], parts[1:]) if parts else None
+    serial, _, rest = line.lstrip(" ").partition(" ")
+    return (serial, rest.split()) if serial else None
 
 
 def _parse_device_line(line: str) -> DeviceInfo | None:
@@ -572,11 +584,13 @@ def parse_devices_l(text: str) -> list[DeviceInfo]:
     The state may contain spaces (``no permissions (...)``): it is everything
     after the serial up to the first token that looks like a ``key:value``
     field, whatever the key. Unknown keys are ignored and lines that cannot be
-    parsed are skipped. The serial of a device without one is the literal
-    ``(no serial number)``. `serial_exact` is always True here: a text no longer
-    shows what the server sent.
+    parsed are skipped. A line ends at a line feed. Plain spaces before a serial
+    are skipped, and the next one ends it; it keeps white space of other kinds.
+    The serial of a device without one is the literal ``(no serial number)``.
+    `serial_exact` is always True here: a text no longer shows what the server
+    sent.
     """
-    devices = (_parse_device_line(line) for line in text.splitlines())
+    devices = (_parse_device_line(line) for line in text.split("\n"))
     return [device for device in devices if device is not None]
 
 
@@ -584,8 +598,8 @@ def _parse_devices(raw: bytes) -> list[DeviceInfo]:
     """`parse_devices_l` for what the server sent, which need not be UTF-8."""
     # Bytes that are not UTF-8 end no line in either reading, so the lines of
     # the two match.
-    shown = raw.decode("utf-8", "replace").splitlines()
-    marked = raw.decode("utf-8", "surrogateescape").splitlines()
+    shown = raw.decode("utf-8", "replace").split("\n")
+    marked = raw.decode("utf-8", "surrogateescape").split("\n")
     devices: list[DeviceInfo] = []
     for line, original in zip(shown, marked, strict=True):
         device = _parse_device_line(line)
@@ -858,10 +872,11 @@ def _push_content(
 
 
 def _read_length_prefixed(sock: socket.socket, request: str) -> bytes:
-    length = _parse_hex4(_read_exact(sock, 4, request))
+    field = _read_exact(sock, 4, request)
+    length = _parse_hex4(field)
     if length is None:
         msg = "adb server sent an invalid length"
-        raise AdbError(msg, details={"request": request})
+        raise AdbError(msg, details={"request": request, "length": field.hex()})
     return _read_exact(sock, length, request)
 
 
@@ -1449,12 +1464,12 @@ class AdbClient:
             )
             if timeout is not None:
                 sock.settimeout(self._timeout)
+            # Requests are short, and each waits for its answer.
+            with contextlib.suppress(OSError):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         except BaseException:
             sock.close()
             raise
-        # Requests are short, and each waits for its answer.
-        with contextlib.suppress(OSError):
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         return sock
 
     def _connect(self, *, no_start: bool = False) -> _Socket:

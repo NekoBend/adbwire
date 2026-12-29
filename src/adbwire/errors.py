@@ -91,7 +91,7 @@ class DeviceNotFoundError(AdbwireError):
 
 
 class MultipleDevicesError(AdbwireError):
-    """More than one usable device is connected and none was chosen."""
+    """More than one device is in the ``device`` state and none was chosen."""
 
     code = "multiple_devices"
 

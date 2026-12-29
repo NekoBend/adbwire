@@ -350,17 +350,14 @@ class _PinMixin(_DeviceState):
             raise self._fail(self._changed("cannot be proven again without a boot id"))
         everything = self._client.devices()
         if any(
-            d.serial == self.serial and d.state not in (READY_STATE, OFFLINE_STATE)
+            self._lists_this(d) and d.state not in (READY_STATE, OFFLINE_STATE)
             for d in everything
         ):
             raise self._fail(self._changed("is not usable any more"))
-        if (
-            sum(d.serial == self.serial and d.state == READY_STATE for d in everything)
-            > 1
-        ):
+        if sum(self._lists_this(d) and d.state == READY_STATE for d in everything) > 1:
             raise self._fail(self._changed("is listed more than once"))
         listed = [d for d in everything if d.transport_id == self._transport_id]
-        same = len(listed) == 1 and listed[0].serial == self.serial
+        same = len(listed) == 1 and self._lists_this(listed[0])
         ready = same and listed[0].state == READY_STATE
         if ready and self._epoch == self._proven:
             return
@@ -517,15 +514,20 @@ class _PinMixin(_DeviceState):
                 # Any way out but a proof: kept.
                 self._fail(self._changed("could not be proven again"))
 
+    def _lists_this(self, entry: DeviceInfo) -> bool:
+        """Whether `entry` of the device list has the serial of this device, and
+        not one that only looks the same."""
+        return entry.serial_exact and entry.serial == self.serial
+
     def _candidate(self, old: int) -> int | None:
         """Read the listing once; return the one ready number of this serial,
         or None to keep waiting. An entry that rules the device out fails the
         pin: the old number under another serial, an entry of this serial
         that is neither ready nor offline, two ready entries."""
         everything = self._client.devices()
-        if any(d.transport_id == old and d.serial != self.serial for d in everything):
+        if any(d.transport_id == old and not self._lists_this(d) for d in everything):
             raise self._fail(self._changed("was given to another device"))
-        entries = [d for d in everything if d.serial == self.serial]
+        entries = [d for d in everything if self._lists_this(d)]
         if any(d.state not in (READY_STATE, OFFLINE_STATE) for d in entries):
             raise self._fail(self._changed("is not usable any more"))
         ready = [d for d in entries if d.state == READY_STATE]
@@ -577,7 +579,7 @@ class _PinMixin(_DeviceState):
         listed = [d for d in self._client.devices() if d.transport_id == transport]
         if not (
             len(listed) == 1
-            and listed[0].serial == self.serial
+            and self._lists_this(listed[0])
             and listed[0].state == READY_STATE
         ):
             msg = (

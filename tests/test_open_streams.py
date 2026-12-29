@@ -324,27 +324,39 @@ def test_a_server_that_runs_does_not_start_again(server: FakeAdbServer) -> None:
     assert server._server is running
 
 
-def test_a_handler_keeps_the_stop_of_its_own_run(server: FakeAdbServer) -> None:
-    entered, replaced = threading.Event(), threading.Event()
+def test_a_handler_keeps_the_stop_of_its_own_run(
+    server: FakeAdbServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    own, later = server._stop, threading.Event()
+    entered, replaced, waits = (threading.Event() for _ in range(3))
+    wait = own.wait
+
+    def noted(timeout: float | None = None) -> bool:
+        waits.set()
+        return wait(timeout)
 
     def stall(_command: str) -> Stall:
         entered.set()
         replaced.wait(20)
         return Stall()
 
+    monkeypatch.setattr(own, "wait", noted)
     server.on_shell("d1", "wait", stall)
     with (
         socket.create_connection(("127.0.0.1", server.port), timeout=5) as sock,
         sock.makefile("rb") as answers,
     ):
-        sock.sendall(frame(b"host:transport:d1"))
-        assert answers.read(4) == b"OKAY"
-        sock.sendall(frame(b"shell:wait"))
-        assert entered.wait(20)
-        server._stop = threading.Event()  # what a start after it would publish
-        replaced.set()
-        assert answers.read(4) == b"OKAY"  # the handler waits for a stop now
-        assert problems_of_stop(server) == []
+        try:
+            sock.sendall(frame(b"host:transport:d1"))
+            assert answers.read(4) == b"OKAY"
+            sock.sendall(frame(b"shell:wait"))
+            assert entered.wait(20)
+            server._stop = later  # what a start after it would publish
+            replaced.set()
+            assert waits.wait(5), "the handler waits for another stop"
+            assert problems_of_stop(server) == []
+        finally:
+            later.set()  # lets a handler go that waits for the wrong one
 
 
 def test_a_server_whose_thread_cannot_start_leaves_nothing_to_stop(

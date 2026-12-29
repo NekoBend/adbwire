@@ -889,7 +889,8 @@ class FakeAdbServer:
     def start(self) -> None:
         """Start listening in a background thread.
 
-        `start` and `stop` are for one thread, the one of the test.
+        A test calls `start` and `stop` one after the other, never at the same
+        time from two threads.
         """
         if self._server is not None:
             msg = "server is already running"

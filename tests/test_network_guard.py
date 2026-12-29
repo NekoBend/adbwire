@@ -65,11 +65,12 @@ sys.addaudithook(_stop_here)
 
 @contextlib.contextmanager
 def _ending_here() -> Generator[None]:
+    before = _Backstop.thread
     _Backstop.thread = threading.get_ident()
     try:
         yield
     finally:
-        _Backstop.thread = None
+        _Backstop.thread = before  # one inside another leaves the outer one on
 
 
 @contextlib.contextmanager
@@ -354,10 +355,13 @@ def test_any_other_adb_command_is_blocked(tmp_path, processes, arguments):
     assert log is None or not log.exists()
 
 
-def test_adb_start_server_outside_the_test_directory_is_blocked(processes):
+def test_adb_start_server_outside_the_test_directory_is_blocked(tmp_path, processes):
+    # A full path on every system, beside the directory of the test.
+    adb = tmp_path.parent / "absent" / ("adb.exe" if sys.platform == "win32" else "adb")
+    command = [str(adb), "start-server"]
     with refused(ProcessLaunchBlockedError, match="only `adb start-server`"):
-        subprocess.run(["/usr/bin/adb", "start-server"], check=False, env=mdns_off())
-    assert processes == [["/usr/bin/adb", "start-server"]]
+        subprocess.run(command, check=False, env=mdns_off())
+    assert processes == [command]
 
 
 @pytest.mark.parametrize(
@@ -441,11 +445,11 @@ def test_posix_spawn_path_outside_the_test_directory_is_blocked(tmp_path):
         )
 
 
-def test_other_ways_to_start_a_process_are_blocked():
+def test_other_ways_to_start_a_process_are_blocked(tmp_path):
     with refused(ProcessLaunchBlockedError):
         os.system("true")  # noqa: S605, S607
     with refused(ProcessLaunchBlockedError):
-        os.execv("/bin/true", ["true"])  # noqa: S606
+        os.execv(tmp_path / "absent", ["absent"])  # noqa: S606
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="os.fork is POSIX only")
@@ -462,48 +466,25 @@ def test_posix_spawn_is_blocked():
         posix_call(os, "posix_spawn")("/bin/true", ["/bin/true"], {})
 
 
-REMOTE = ("192.0.2.1", 9)
-
-
-def _with_socket(kind: int, name: str, *args: object) -> None:
-    with socket.socket(socket.AF_INET, kind) as sock:
-        getattr(sock, name)(*args)
-
-
-REAL_CALLS = {
-    "socket.connect": lambda: _with_socket(socket.SOCK_STREAM, "connect", REMOTE),
-    "socket.sendto": lambda: _with_socket(socket.SOCK_DGRAM, "sendto", b"x", REMOTE),
-    "socket.getaddrinfo": lambda: socket.getaddrinfo("example.invalid", 80),
-    "socket.gethostbyname": lambda: socket.gethostbyname("example.invalid"),
-    "socket.gethostbyaddr": lambda: socket.gethostbyaddr("192.0.2.1"),
-    "socket.getnameinfo": lambda: socket.getnameinfo(REMOTE, 0),
-    "subprocess.Popen": lambda: subprocess.run(["/bin/true"], check=False),
-    "os.system": lambda: os.system("true"),  # noqa: S605, S607
-    "os.exec": lambda: os.execv("/bin/true", ["true"]),  # noqa: S606
-}
-
-
-@pytest.mark.parametrize("event", REAL_CALLS)
+@pytest.mark.parametrize("event", sorted(_REAL_EVENTS))
 def test_a_call_that_the_guard_lets_through_ends_here(monkeypatch, event):
     monkeypatch.setattr(_STATE, "connections", None)  # the guard does nothing now
+    # The event alone, not the call: nothing happens if this hook is broken too.
+    sys.audit(event)
     with (
         pytest.raises(ReachedTheSystemError, match=event),
         refused(NetworkAccessBlockedError),
     ):
-        REAL_CALLS[event]()
+        sys.audit(event)
+    sys.audit(event)
 
 
-@pytest.mark.parametrize("name", ["fork", "posix_spawn"])
-def test_a_posix_call_that_the_guard_lets_through_ends_here(monkeypatch, name):
-    if not hasattr(os, name):
-        pytest.skip("POSIX only")
-    monkeypatch.setattr(_STATE, "connections", None)
-    args = () if name == "fork" else ("/bin/true", ["/bin/true"], {})
-    with (
-        pytest.raises(ReachedTheSystemError, match=name),
-        refused(ProcessLaunchBlockedError),
-    ):
-        posix_call(os, name)(*args)
+def test_one_expected_refusal_inside_another_leaves_the_outer_one_on():
+    with _ending_here():
+        with _ending_here():
+            pass
+        assert _Backstop.thread == threading.get_ident()
+    assert _Backstop.thread is None
 
 
 def _only_empty_path() -> dict[str, str]:

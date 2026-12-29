@@ -367,17 +367,23 @@ def test_posix_spawn_path_outside_the_test_directory_is_blocked(tmp_path):
         )
 
 
-def test_other_ways_to_start_a_process_are_blocked():
+def test_other_ways_to_start_a_process_are_blocked(tmp_path):
     with pytest.raises(ProcessLaunchBlockedError):
         os.system("true")  # noqa: S605, S607
+    # No such program: a call that the guard let through would fail. A real one
+    # would take the place of pytest, and its exit status that of the tests.
     with pytest.raises(ProcessLaunchBlockedError):
-        os.execv("/bin/true", ["true"])  # noqa: S606
+        os.execv(tmp_path / "absent", ["absent"])  # noqa: S606
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="os.fork is POSIX only")
 def test_fork_is_blocked():
+    def fork() -> None:
+        if posix_call(os, "fork")() == 0:
+            os._exit(1)  # the guard let it through: no second pytest goes on
+
     with pytest.raises(ProcessLaunchBlockedError):
-        posix_call(os, "fork")()
+        fork()
 
 
 @pytest.mark.skipif(

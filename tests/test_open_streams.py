@@ -337,7 +337,7 @@ def test_a_handler_keeps_the_stop_of_its_own_run(
 
     def stall(_command: str) -> Stall:
         entered.set()
-        replaced.wait(20)
+        replaced.wait()  # set in any case, see `finally`
         return Stall()
 
     monkeypatch.setattr(own, "wait", noted)
@@ -356,6 +356,7 @@ def test_a_handler_keeps_the_stop_of_its_own_run(
             assert waits.wait(5), "the handler waits for another stop"
             assert problems_of_stop(server) == []
         finally:
+            replaced.set()
             later.set()  # lets a handler go that waits for the wrong one
 
 

@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import _socket
+import contextlib
 import importlib.util
 import os
 import socket
 import subprocess
 import sys
+import threading
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from .conftest import (
     _ADDRESS_VARIABLES,
+    _STATE,
     NetworkAccessBlockedError,
     ProcessLaunchBlockedError,
     _check_process,
@@ -25,7 +28,60 @@ from .conftest import (
 from .helpers import allow_port, recording_adb, unused_port
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Generator, Iterator
+
+
+class ReachedTheSystemError(AssertionError):
+    """A call that the guard had to refuse got past it."""
+
+
+class _Backstop:
+    """The thread whose calls end here when the guard lets them through."""
+
+    thread: int | None = None
+
+
+# Every event of a call in this file that could send, look up or start something.
+_REAL_EVENTS = frozenset(
+    {
+        *("socket.connect", "socket.sendto", "socket.sendmsg"),
+        *("socket.getaddrinfo", "socket.getnameinfo"),
+        *("socket.gethostbyname", "socket.gethostbyaddr"),
+        *("subprocess.Popen", "os.posix_spawn", "os.system", "os.exec"),
+        *("os.spawn", "os.fork", "os.forkpty"),
+    }
+)
+
+
+def _stop_here(event: str, _args: tuple[object, ...]) -> None:
+    if event in _REAL_EVENTS and _Backstop.thread == threading.get_ident():
+        raise ReachedTheSystemError(event)
+
+
+# Asked after the hook of conftest.py, which was added before it, and like that
+# one before the call does anything.
+sys.addaudithook(_stop_here)
+
+
+@contextlib.contextmanager
+def _ending_here() -> Generator[None]:
+    _Backstop.thread = threading.get_ident()
+    try:
+        yield
+    finally:
+        _Backstop.thread = None
+
+
+@contextlib.contextmanager
+def refused(error: type[Exception], match: str | None = None) -> Generator[None]:
+    """`pytest.raises` for a real call that the guard refuses with `error`.
+
+    When the guard is broken the call does no harm and does not hide it: it
+    ends with `ReachedTheSystemError`. A real ``os.execv``, for example, would
+    take the place of pytest, and its exit status that of the tests.
+    """
+    with pytest.raises(error, match=match), _ending_here():
+        yield
 
 
 def mdns_off() -> dict[str, str]:
@@ -67,7 +123,7 @@ def test_is_loopback_host(host, expected):
 def test_non_loopback_connect_is_blocked_before_any_packet(connections):
     with (
         socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock,
-        pytest.raises(NetworkAccessBlockedError),
+        refused(NetworkAccessBlockedError),
     ):
         sock.connect(("192.0.2.1", 5037))
     assert connections == [("192.0.2.1", 5037)]
@@ -76,25 +132,43 @@ def test_non_loopback_connect_is_blocked_before_any_packet(connections):
 def test_non_loopback_connect_ex_is_blocked():
     with (
         socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock,
-        pytest.raises(NetworkAccessBlockedError),
+        refused(NetworkAccessBlockedError),
     ):
         sock.connect_ex(("192.0.2.1", 5037))
 
 
-def test_create_connection_to_non_loopback_is_blocked():
-    with pytest.raises(NetworkAccessBlockedError):
-        socket.create_connection(("192.0.2.1", 5037), timeout=0.2)
+def test_create_connection_to_non_loopback_is_blocked(monkeypatch, connections):
+    # Without a lookup, which the guard would refuse first.
+    target = ("192.0.2.1", 5037)
+    answer = [(socket.AF_INET, socket.SOCK_STREAM, 0, "", target)]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_args: answer)
+    # `create_connection` closes its socket only after an OSError.
+    made: list[socket.socket] = []
+
+    class Kept(socket.socket):
+        def __init__(self, *args: Any) -> None:  # noqa: ANN401
+            super().__init__(*args)
+            made.append(self)
+
+    monkeypatch.setattr(socket, "socket", Kept)
+    try:
+        with refused(NetworkAccessBlockedError):
+            socket.create_connection(target, timeout=0.2)
+    finally:
+        for sock in made:
+            sock.close()
+    assert connections == [target]
 
 
 def test_name_resolution_of_remote_host_is_blocked():
-    with pytest.raises(NetworkAccessBlockedError):
+    with refused(NetworkAccessBlockedError):
         socket.getaddrinfo("example.com", 80)
 
 
 def test_udp_sendto_non_loopback_is_blocked():
     with (
         socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock,
-        pytest.raises(NetworkAccessBlockedError),
+        refused(NetworkAccessBlockedError),
     ):
         sock.sendto(b"x", ("192.0.2.1", 53))
 
@@ -117,7 +191,7 @@ def test_loopback_port_that_is_not_a_fake_adb_is_blocked(connections):
         port = server.getsockname()[1]
         with (
             socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client,
-            pytest.raises(NetworkAccessBlockedError, match="not a fake adb"),
+            refused(NetworkAccessBlockedError, match="not a fake adb"),
         ):
             client.connect(("127.0.0.1", port))
     assert connections == [("127.0.0.1", port)]
@@ -128,7 +202,7 @@ def test_the_real_adb_port_can_never_be_allowed():
         allow_port(5037)
     with (
         socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client,
-        pytest.raises(NetworkAccessBlockedError),
+        refused(NetworkAccessBlockedError),
     ):
         client.connect(("127.0.0.1", 5037))
 
@@ -150,7 +224,7 @@ def test_raw_socket_module_is_guarded(connections):
     # `_socket.socket` bypasses every Python-level wrapper; the audit hook does not.
     sock = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
     try:
-        with pytest.raises(NetworkAccessBlockedError):
+        with refused(NetworkAccessBlockedError):
             sock.connect(("192.0.2.1", 9))
     finally:
         sock.close()
@@ -173,7 +247,7 @@ def posix_int(owner: object, name: str) -> int:
 def test_sendmsg_to_remote_host_is_blocked():
     with (
         socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock,
-        pytest.raises(NetworkAccessBlockedError),
+        refused(NetworkAccessBlockedError),
     ):
         posix_call(sock, "sendmsg")([b"x"], [], 0, ("192.0.2.1", 53))
 
@@ -187,7 +261,7 @@ def test_sendmsg_to_remote_host_is_blocked():
     ],
 )
 def test_other_name_lookups_are_blocked(lookup):
-    with pytest.raises(NetworkAccessBlockedError):
+    with refused(NetworkAccessBlockedError):
         lookup()
 
 
@@ -197,7 +271,7 @@ def test_other_name_lookups_are_blocked(lookup):
 def test_unix_socket_connect_is_blocked(tmp_path):
     with (
         socket.socket(posix_int(socket, "AF_UNIX"), socket.SOCK_STREAM) as sock,
-        pytest.raises(NetworkAccessBlockedError),
+        refused(NetworkAccessBlockedError),
     ):
         sock.connect(str(tmp_path / "sock"))
 
@@ -258,15 +332,15 @@ def _adb_under(tmp_path: Path) -> tuple[Path, Path | None]:
 @pytest.mark.parametrize("env", [None, {"ADB_MDNS": "1"}, {"PATH": "/bin"}])
 def test_start_server_without_adb_mdns_off_is_blocked(tmp_path, env):
     script, log = _adb_under(tmp_path)
-    with pytest.raises(ProcessLaunchBlockedError, match="ADB_MDNS=0"):
+    with refused(ProcessLaunchBlockedError, match="ADB_MDNS=0"):
         subprocess.run([str(script), "start-server"], check=False, env=env)
     assert log is None or not log.exists()
 
 
 def test_every_blocked_attempt_is_recorded(blocked_attempts):
-    with pytest.raises(NetworkAccessBlockedError):
+    with refused(NetworkAccessBlockedError):
         socket.getaddrinfo("example.com", 80)
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         os.system("true")  # noqa: S605, S607
     assert len(blocked_attempts) == 2
 
@@ -274,15 +348,15 @@ def test_every_blocked_attempt_is_recorded(blocked_attempts):
 @pytest.mark.parametrize("arguments", [["devices"], [], ["start-server", "-a"]])
 def test_any_other_adb_command_is_blocked(tmp_path, processes, arguments):
     script, log = _adb_under(tmp_path)
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         subprocess.run([str(script), *arguments], check=False, env=mdns_off())
     assert processes == [[str(script), *arguments]]
     assert log is None or not log.exists()
 
 
 def test_adb_start_server_outside_the_test_directory_is_blocked(processes):
-    with pytest.raises(ProcessLaunchBlockedError):
-        subprocess.run(["/usr/bin/adb", "start-server"], check=False)
+    with refused(ProcessLaunchBlockedError, match="only `adb start-server`"):
+        subprocess.run(["/usr/bin/adb", "start-server"], check=False, env=mdns_off())
     assert processes == [["/usr/bin/adb", "start-server"]]
 
 
@@ -316,7 +390,7 @@ def test_an_executable_override_outside_the_test_directory_is_blocked(
 ):
     # The command line names an adb under tmp_path, but `executable` is what runs.
     script, log = recording_adb(tmp_path)
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         subprocess.run(
             [str(script), "start-server"],
             executable="/bin/true",
@@ -346,7 +420,7 @@ def test_a_windows_executable_override_outside_the_test_directory_is_blocked(
     outside = Path(sys.executable).resolve()
     processes: list[list[str]] = []
     root = tmp_path.resolve()
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         _check_process(processes, root, line, mdns_off(), str(outside), record=True)
     # The same launch without an override, or with one under tmp_path, passes.
     _check_process(processes, root, line, mdns_off(), None, record=True)
@@ -356,7 +430,7 @@ def test_a_windows_executable_override_outside_the_test_directory_is_blocked(
 def test_posix_spawn_path_outside_the_test_directory_is_blocked(tmp_path):
     adb = tmp_path / "adb"
     adb.write_bytes(b"")
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         _check_process(
             [],
             tmp_path.resolve(),
@@ -367,31 +441,69 @@ def test_posix_spawn_path_outside_the_test_directory_is_blocked(tmp_path):
         )
 
 
-def test_other_ways_to_start_a_process_are_blocked(tmp_path):
-    with pytest.raises(ProcessLaunchBlockedError):
+def test_other_ways_to_start_a_process_are_blocked():
+    with refused(ProcessLaunchBlockedError):
         os.system("true")  # noqa: S605, S607
-    # No such program: a call that the guard let through would fail. A real one
-    # would take the place of pytest, and its exit status that of the tests.
-    with pytest.raises(ProcessLaunchBlockedError):
-        os.execv(tmp_path / "absent", ["absent"])  # noqa: S606
+    with refused(ProcessLaunchBlockedError):
+        os.execv("/bin/true", ["true"])  # noqa: S606
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="os.fork is POSIX only")
 def test_fork_is_blocked():
-    def fork() -> None:
-        if posix_call(os, "fork")() == 0:
-            os._exit(1)  # the guard let it through: no second pytest goes on
-
-    with pytest.raises(ProcessLaunchBlockedError):
-        fork()
+    with refused(ProcessLaunchBlockedError):
+        posix_call(os, "fork")()
 
 
 @pytest.mark.skipif(
     not hasattr(os, "posix_spawn"), reason="os.posix_spawn is POSIX only"
 )
 def test_posix_spawn_is_blocked():
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         posix_call(os, "posix_spawn")("/bin/true", ["/bin/true"], {})
+
+
+REMOTE = ("192.0.2.1", 9)
+
+
+def _with_socket(kind: int, name: str, *args: object) -> None:
+    with socket.socket(socket.AF_INET, kind) as sock:
+        getattr(sock, name)(*args)
+
+
+REAL_CALLS = {
+    "socket.connect": lambda: _with_socket(socket.SOCK_STREAM, "connect", REMOTE),
+    "socket.sendto": lambda: _with_socket(socket.SOCK_DGRAM, "sendto", b"x", REMOTE),
+    "socket.getaddrinfo": lambda: socket.getaddrinfo("example.invalid", 80),
+    "socket.gethostbyname": lambda: socket.gethostbyname("example.invalid"),
+    "socket.gethostbyaddr": lambda: socket.gethostbyaddr("192.0.2.1"),
+    "socket.getnameinfo": lambda: socket.getnameinfo(REMOTE, 0),
+    "subprocess.Popen": lambda: subprocess.run(["/bin/true"], check=False),
+    "os.system": lambda: os.system("true"),  # noqa: S605, S607
+    "os.exec": lambda: os.execv("/bin/true", ["true"]),  # noqa: S606
+}
+
+
+@pytest.mark.parametrize("event", REAL_CALLS)
+def test_a_call_that_the_guard_lets_through_ends_here(monkeypatch, event):
+    monkeypatch.setattr(_STATE, "connections", None)  # the guard does nothing now
+    with (
+        pytest.raises(ReachedTheSystemError, match=event),
+        refused(NetworkAccessBlockedError),
+    ):
+        REAL_CALLS[event]()
+
+
+@pytest.mark.parametrize("name", ["fork", "posix_spawn"])
+def test_a_posix_call_that_the_guard_lets_through_ends_here(monkeypatch, name):
+    if not hasattr(os, name):
+        pytest.skip("POSIX only")
+    monkeypatch.setattr(_STATE, "connections", None)
+    args = () if name == "fork" else ("/bin/true", ["/bin/true"], {})
+    with (
+        pytest.raises(ReachedTheSystemError, match=name),
+        refused(ProcessLaunchBlockedError),
+    ):
+        posix_call(os, name)(*args)
 
 
 def _only_empty_path() -> dict[str, str]:
@@ -436,7 +548,7 @@ def test_a_relative_executable_is_blocked_even_if_it_exists_in_the_cwd(
     script, log = _adb_under(tmp_path)
     (tmp_path / "adb").write_bytes(b"")
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         subprocess.run(
             [str(script), "start-server"],
             executable=executable,
@@ -455,7 +567,7 @@ def test_a_relative_argv0_is_blocked_even_if_it_exists_in_the_cwd(
     _script, log = _adb_under(tmp_path)
     (tmp_path / "adb").write_bytes(b"")
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         subprocess.run(
             [program, "start-server"],
             check=False,
@@ -482,7 +594,7 @@ def test_a_relative_program_with_a_popen_cwd_inside_tmp_path_is_blocked(
     sub.mkdir()
     monkeypatch.chdir(tmp_path)
     argv = [str(script) if as_executable else relative, "start-server"]
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         subprocess.run(
             argv,
             executable=relative if as_executable else None,
@@ -511,7 +623,7 @@ def test_posix_spawn_with_a_relative_program_is_blocked(
         (relative, [str(tmp_path / "adb"), "start-server"]),
         (str(tmp_path / "adb"), [relative, "start-server"]),
     ):
-        with pytest.raises(ProcessLaunchBlockedError):
+        with refused(ProcessLaunchBlockedError):
             posix_call(os, name)(path, argv, _only_empty_path())
 
 
@@ -530,12 +642,12 @@ def test_check_process_blocks_relative_programs(
     monkeypatch.chdir(tmp_path)
     command = [str(adb), "start-server"]
     # A relative executable, with an absolute argv[0].
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         _check_process(
             [], root, command, {"ADB_MDNS": "0"}, convert(relative), record=True
         )
     # A relative argv[0] of the same type (Popen passes it unconverted).
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         _check_process(
             [],
             root,
@@ -557,12 +669,12 @@ def test_check_process_blocks_relative_programs_in_a_windows_command_line(
     root = tmp_path.resolve()
     monkeypatch.chdir(tmp_path)
     line = subprocess.list2cmdline([relative, "start-server"])
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         _check_process([], root, line, {"ADB_MDNS": "0"}, None, record=True)
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         _check_process([], root, line, {"ADB_MDNS": "0"}, relative, record=True)
     absolute_line = subprocess.list2cmdline([str(adb), "start-server"])
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         _check_process(
             [], root, absolute_line, {"ADB_MDNS": "0"}, relative, record=True
         )
@@ -583,13 +695,13 @@ def test_check_process_blocks_windows_relative_path_forms(monkeypatch, tmp_path,
     else:
         relative = tmp_path.drive + "adb.exe"
     line = subprocess.list2cmdline([relative, "start-server"])
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         _check_process([], root, line, {"ADB_MDNS": "0"}, None, record=True)
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         _check_process(
             [], root, [relative, "start-server"], {"ADB_MDNS": "0"}, record=True
         )
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         _check_process(
             [],
             root,
@@ -620,7 +732,7 @@ def test_local_sh_runs_only_the_registered_script(local_sh, processes):
 
 
 def _blocked(command: list[str], env: dict[str, str] | None) -> None:
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         subprocess.run(command, env=env, capture_output=True, check=False)
 
 
@@ -657,9 +769,9 @@ def test_local_sh_blocks_another_environment(local_sh, env):
 def test_local_sh_checks_the_environment_of_posix_spawn(local_sh):
     command = local_sh.allow(SCRIPT)
     spawn = posix_call(os, "posix_spawn")
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         spawn("/bin/sh", command, {"PATH": "/usr/bin:/bin"})
-    with pytest.raises(ProcessLaunchBlockedError):
+    with refused(ProcessLaunchBlockedError):
         spawn("/bin/sh", ["/bin/sh", "-c", "true"], {"PATH": str(local_sh.directory)})
     pid = spawn("/bin/sh", command, {"PATH": str(local_sh.directory)})
     waited = posix_call(os, "waitpid")(pid, 0)

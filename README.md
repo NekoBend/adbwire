@@ -8,7 +8,7 @@ adbwire is the adb layer of [uiprobe](https://github.com/NekoBend/uiprobe) and t
 
 ## Status
 
-adbwire is alpha software: the Python API may change in any later version. This is a development snapshot, version 0.1.0a1.dev0; no alpha is tagged yet.
+adbwire is alpha software: the Python API may change in any later version. This is a development snapshot, version 0.1.0a1.dev0; no alpha is tagged yet. [CHANGELOG.md](CHANGELOG.md) lists what changes.
 
 ## What it does and does not do
 

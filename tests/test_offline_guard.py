@@ -3,8 +3,8 @@
 The code is src/adbwire.
 
 Network and process rules: no network library anywhere, `socket` and
-`subprocess` only in adbwire/adb.py, no import by name, no process started
-through `os`.
+`subprocess` only in adbwire/adb.py and there as whole modules, no import by
+name, no process started through `os`, and no other name for `os`.
 
 Rules for files (an allowlist, not a denylist): adbwire must never open a file
 for writing, nor delete, rename, truncate or overwrite one. It creates no file
@@ -173,6 +173,17 @@ def is_under(module: str, banned: frozenset[str]) -> bool:
 
 def banned_imports(source: str, banned: frozenset[str]) -> list[str]:
     return sorted(m for m in imported_modules(source) if is_under(m, banned))
+
+
+def os_aliases(source: str) -> list[int]:
+    """Return the lines of the imports that give `os` another name, under which
+    `process_starters` would not know it."""
+    return [
+        node.lineno
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Import)
+        and any(a.name == "os" and a.asname not in {None, "os"} for a in node.names)
+    ]
 
 
 def _is_process_function(name: str) -> bool:
@@ -564,9 +575,10 @@ def test_no_network_libraries(path):
 
 @pytest.mark.parametrize("path", SOURCES, ids=source_id)
 def test_socket_and_subprocess_only_in_adb(path):
+    # The whole modules, and nothing from inside them.
+    expected = ["socket", "subprocess"] if path == ADB_MODULE else []
     found = banned_imports(path.read_text(encoding="utf-8"), ADB_ONLY_MODULES)
-    if path != ADB_MODULE:
-        assert not found, f"{path.name} imports {found}; only adbwire/adb.py may"
+    assert found == expected, f"{path.name} imports {found}, not {expected}"
 
 
 @pytest.mark.parametrize("path", SOURCES, ids=source_id)
@@ -579,6 +591,12 @@ def test_no_dynamic_imports(path):
 def test_processes_are_started_only_by_subprocess_in_adb(path):
     lines = process_starters(path.read_text(encoding="utf-8"))
     assert not lines, f"{path.name} starts a process through os at lines {lines}"
+
+
+@pytest.mark.parametrize("path", SOURCES, ids=source_id)
+def test_os_has_no_other_name(path):
+    lines = os_aliases(path.read_text(encoding="utf-8"))
+    assert not lines, f"{path.name} gives os another name at lines {lines}"
 
 
 @pytest.mark.parametrize("path", SOURCES, ids=source_id)
@@ -813,6 +831,44 @@ def test_dynamic_imports_are_found(source):
 )
 def test_process_starters_are_found(source):
     assert process_starters(source)
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ("import socket\nimport subprocess as s", ["socket", "subprocess"]),
+        ("from subprocess import run", ["subprocess", "subprocess.run"]),
+        ("import _socket", ["_socket"]),
+    ],
+)
+def test_what_is_imported_from_inside_a_module_is_told_apart(source, found):
+    assert banned_imports(source, ADB_ONLY_MODULES) == found
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import os as _os\n_os.popen('x')",
+        "import re, os as system",
+        "def f():\n    import os as o",
+    ],
+)
+def test_other_names_for_os_are_found(source):
+    assert os_aliases(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import os",
+        "import os as os",
+        "import re as r",
+        "from os import path as p",
+        "from .platform import os as platform_name",
+    ],
+)
+def test_the_own_name_of_os_is_not_flagged(source):
+    assert not os_aliases(source)
 
 
 @pytest.mark.parametrize(

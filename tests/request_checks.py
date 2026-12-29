@@ -90,7 +90,7 @@ class _OtherMixin:
 def writes(name: str, files: Iterable[Path], base: Path) -> set[tuple[str, str]]:
     """Every place in `files` that binds or deletes `name`, as (file named from
     `base`, scope): as an attribute or a name, as a function or class, as a key
-    (``vars(x)["name"] = 1``), in a call of `_WRITERS` or in ``vars(x) |= ...``.
+    (``vars(x)["name"] = 1``), in a call of `_WRITERS` or in ``x.__dict__ |= ...``.
 
     The last two count when the name stands anywhere in them as a string or a
     keyword, so also as a mere value: better one place too many than one too

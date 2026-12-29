@@ -195,6 +195,7 @@ def test_a_computed_mark_is_named_where_it_stands(folder: Path) -> None:
         "vars(x).update({'_floor': ()})",
         "vars(x).update([('_floor', ())])",
         "vars(x).update(**{'_floor': ()})",
+        "x.__dict__ |= {'_floor': ()}",
         "vars(x).__setitem__('_floor', ())",
         "dict.__delitem__(vars(x), '_floor')",
         "setattr(x, 'other', '_floor')",  # one too many, on purpose

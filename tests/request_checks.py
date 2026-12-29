@@ -90,11 +90,12 @@ class _OtherMixin:
 def writes(name: str, files: Iterable[Path], base: Path) -> set[tuple[str, str]]:
     """Every place in `files` that binds or deletes `name`, as (file named from
     `base`, scope): as an attribute or a name, as a function or class, as a key
-    (``vars(x)["name"] = 1``) or in a call of `_WRITERS`.
+    (``vars(x)["name"] = 1``), in a call of `_WRITERS` or in ``vars(x) |= ...``.
 
-    Such a call counts when the name stands anywhere in it, so also as a mere
-    value: better one place too many than one too few. A name that is put
-    together or passed on is not found, and a parameter of that name is no write.
+    The last two count when the name stands anywhere in them as a string or a
+    keyword, so also as a mere value: better one place too many than one too
+    few. A name that is put together or passed on is not found, and a parameter
+    of that name is no write.
     """
     found = set()
     for file, scope, nodes in _scopes(files, base):
@@ -142,8 +143,10 @@ def _scopes(
 def _writes_name(node: ast.AST, name: str) -> bool:
     if isinstance(node, ast.Attribute | ast.Name | ast.Subscript):
         return isinstance(node.ctx, ast.Store | ast.Del) and _own_name(node) == name
-    if isinstance(node, ast.Call):
-        return _own_name(node.func) in _WRITERS and any(
+    if (isinstance(node, ast.Call) and _own_name(node.func) in _WRITERS) or (
+        isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr)
+    ):
+        return any(
             (isinstance(inner, ast.Constant) and inner.value == name)
             or (isinstance(inner, ast.keyword) and inner.arg == name)
             for inner in ast.walk(node)

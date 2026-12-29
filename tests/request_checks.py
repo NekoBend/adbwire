@@ -238,17 +238,17 @@ def read_only_sites(files: Iterable[Path], base: Path) -> dict[tuple[str, str], 
 
 def computed_marks(files: Iterable[Path], base: Path) -> set[tuple[str, str, str]]:
     """(file named from `base`, nearest class or function, keyword) of every
-    ``read_only`` or ``changing`` argument that is not a literal, and ``**`` for
-    a request whose keywords cannot be read."""
+    ``read_only`` or ``changing`` argument of a request that is not a literal,
+    and ``**`` for a request whose keywords cannot be read."""
     computed: set[tuple[str, str, str]] = set()
     for file, where, nodes in _scopes(files, base):
         for node in nodes:
-            if not isinstance(node, ast.Call):
+            if not (isinstance(node, ast.Call) and _is_request(node)):
                 continue
             for name, value in _arguments(node):
-                if name in {"read_only", "changing"}:
-                    if not isinstance(value, ast.Constant):
-                        computed.add((file, where, name))
-                elif name == "**" and _is_request(node):
+                if name == "**" or (
+                    name in {"read_only", "changing"}
+                    and not isinstance(value, ast.Constant)
+                ):
                     computed.add((file, where, name))
     return computed

@@ -99,7 +99,10 @@ def test_a_computed_mark_is_named_where_it_stands(folder: Path) -> None:
         async def outer(x, flag):
             await x._call(f, changing=not flag)
             def inner():
-                g(read_only=flag)
+                x._shell("a", read_only=flag)
+                parser.set_defaults(read_only=flag)  # no request
+        def other(x, flag):
+            parser.set_defaults(changing=flag)
         """,
     )
     assert computed_marks(files, folder) == {

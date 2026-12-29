@@ -7,9 +7,11 @@ end of the test could then wait for minutes without a word.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import socket
 import threading
 import time
+from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -23,6 +25,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from .fake_adb_server import Stream
+
+
+LEFT_OPEN = "a stream was left open (the test has to close it): exec:cat on d1"
 
 
 @pytest.fixture(autouse=True)
@@ -47,16 +52,23 @@ def client_for(server: FakeAdbServer) -> AdbClient:
     return AdbClient(ServerAddress("127.0.0.1", server.port), timeout=5)
 
 
+def within_limit[T](work: Callable[[], T]) -> T:
+    """The result of `work`; the test fails when it does not come back."""
+    done: Future[T] = Future()
+
+    def run() -> None:
+        try:
+            done.set_result(work())
+        except BaseException as error:  # noqa: BLE001 (raised by `result`)
+            done.set_exception(error)
+
+    # A daemon: one that hangs does not hold the end of the suite either.
+    threading.Thread(target=run, daemon=True).start()
+    return done.result(20)
+
+
 def problems_of_stop(server: FakeAdbServer) -> list[str]:
-    """What the stop reports; the test fails when it does not come back."""
-    found: list[list[str]] = []
-    thread = threading.Thread(
-        target=lambda: found.append(server._stop_and_report()), daemon=True
-    )
-    thread.start()
-    thread.join(20)
-    assert found, "the server did not stop"
-    return found[0]
+    return within_limit(server._stop_and_report)
 
 
 def no_shutdown(server: FakeAdbServer) -> None:
@@ -67,7 +79,9 @@ def no_shutdown(server: FakeAdbServer) -> None:
 
     running = server._server
     assert running is not None
+    end = time.monotonic() + 20
     while not running.workers:  # the client may be ahead of the accept loop
+        assert time.monotonic() < end, "no connection arrived"
         time.sleep(0.001)
     running.workers[:] = [
         (thread, cast("Any", Deaf())) for thread, _ in running.workers
@@ -101,8 +115,7 @@ def test_stop_names_the_streams_that_a_test_left_open(
     with contextlib.ExitStack() as left:
         left.callback(client.open_exec("d1", "cat").close)
         left.callback(client.open_exec("d1", "cat").close)
-        name = "a stream was left open (the test has to close it): exec:cat on d1"
-        assert problems_of_stop(server) == [name, name]
+        assert problems_of_stop(server) == [LEFT_OPEN, LEFT_OPEN]
         assert server._server is None  # stopped all the same
         assert server.handler_errors == []
 
@@ -114,7 +127,7 @@ def test_a_handler_ends_also_when_a_shutdown_does_not_wake_it(
     server.on_stream("d1", "cat", handler)
     with contextlib.closing(client_for(server).open_exec("d1", "cat")):
         no_shutdown(server)
-        assert len(problems_of_stop(server)) == 1
+        assert problems_of_stop(server) == [LEFT_OPEN]
 
 
 def test_a_client_that_never_asks_does_not_hold_the_stop(server: FakeAdbServer) -> None:
@@ -132,7 +145,7 @@ def test_a_handler_that_does_not_end_is_named(
     server.on_stream("d1", "cat", waits_for(released))
     try:
         client_for(server).open_exec("d1", "cat").close()
-        assert problems_of_stop(server) == ["a handler did not end: exec:cat"]
+        assert problems_of_stop(server) == ["a handler did not end: exec:cat on d1"]
     finally:
         released.set()
 
@@ -164,35 +177,86 @@ def test_a_stream_that_the_device_aborted_is_not_called_open(
     server: FakeAdbServer,
 ) -> None:
     opened, aborted = threading.Event(), threading.Event()
+    failed: list[str] = []
 
     def abort(stream: Stream) -> None:
         opened.wait(20)
         stream.abort()
         aborted.set()
-        stream.read_line()  # fails: the socket is closed
+        try:
+            stream.read_line()
+        except OSError:
+            failed.append("closed")
 
     server.on_stream("d1", "cat", abort)
     with contextlib.closing(client_for(server).open_exec("d1", "cat")):
         opened.set()
         assert aborted.wait(20)
         assert problems_of_stop(server) == []
+    assert failed == ["closed"]
+    assert server.handler_errors == []
 
 
-def test_reads_keep_the_timeout_of_the_socket(server: FakeAdbServer) -> None:
+def test_reads_leave_the_timeout_of_the_socket_alone(server: FakeAdbServer) -> None:
     seen: list[object] = []
 
     def handler(stream: Stream) -> None:
-        stream._sock.settimeout(0.1)
+        stream._sock.settimeout(0.2)
+        during = threading.Timer(0.1, lambda: seen.append(stream._sock.gettimeout()))
+        during.start()
         try:
             stream.read_line()
         except TimeoutError:
             seen.append("timeout")
-        seen.append(stream._sock.gettimeout())
+        during.join()
 
     server.on_stream("d1", "cat", handler)
     with contextlib.closing(client_for(server).open_exec("d1", "cat")) as stream:
         assert stream.read_line(timeout=5) is None  # the handler has ended
-    assert seen == ["timeout", 0.1]
+    assert sorted(seen, key=str) == [0.2, "timeout"]
+
+
+@pytest.mark.parametrize(
+    ("timeout", "given_up", "expected"),
+    [(0.02, 0.01, None), (0.01, 0.02, TimeoutError)],
+)
+def test_the_earlier_of_two_ends_counts_also_when_both_have_passed(
+    server: FakeAdbServer,
+    monkeypatch: pytest.MonkeyPatch,
+    timeout: float,
+    given_up: float,
+    expected: type[Exception] | None,
+) -> None:
+    main = threading.current_thread()
+    real = fake_adb_server._perf_counter
+    looks = itertools.chain([0.0], itertools.repeat(1000.0))
+
+    def clock() -> float:
+        """Far too late from the second look on, for this test alone."""
+        return next(looks) if threading.current_thread() is main else real()
+
+    with (
+        socket.create_connection(("127.0.0.1", server.port), timeout=5) as sock,
+        monkeypatch.context() as patch,
+    ):
+        patch.setattr(fake_adb_server, "_perf_counter", clock)
+        ends = contextlib.nullcontext() if expected is None else pytest.raises(expected)
+        with ends:
+            assert fake_adb_server._receive(sock, 1, lambda: given_up, timeout) is None
+
+
+def test_a_server_whose_thread_cannot_start_leaves_nothing_to_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(_thread: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    fake = FakeAdbServer()
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", refuse)
+        with pytest.raises(RuntimeError, match="new thread"):
+            fake.start()
+    assert problems_of_stop(fake) == []
 
 
 def test_a_server_can_start_again_after_a_stream_was_left_open(
@@ -200,7 +264,7 @@ def test_a_server_can_start_again_after_a_stream_was_left_open(
 ) -> None:
     server.on_stream("d1", "cat", echo)
     with contextlib.closing(client_for(server).open_exec("d1", "cat")):
-        assert len(problems_of_stop(server)) == 1
+        assert problems_of_stop(server) == [LEFT_OPEN]
     server.start()
     with contextlib.closing(client_for(server).open_exec("d1", "cat")) as stream:
         stream.send(b"hello\n")
@@ -222,7 +286,7 @@ def test_an_open_stream_is_a_note_on_the_error_of_the_test() -> None:
     error = ZeroDivisionError()
     with contextlib.ExitStack() as left:
         with pytest.raises(ZeroDivisionError) as caught:
-            leave_open(left, error)
+            within_limit(lambda: leave_open(left, error))
         assert caught.value is error
         assert "exec:cat on d1" in error.__notes__[0]
 
@@ -232,4 +296,4 @@ def test_an_open_stream_fails_a_test_that_has_no_error() -> None:
         contextlib.ExitStack() as left,
         pytest.raises(AssertionError, match="exec:cat on d1"),
     ):
-        leave_open(left, None)
+        within_limit(lambda: leave_open(left, None))

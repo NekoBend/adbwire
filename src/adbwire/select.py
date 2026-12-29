@@ -122,12 +122,32 @@ def _check_serial(serial: object) -> None:
         raise TypeError(msg)
 
 
+def _exact(device: DeviceInfo) -> DeviceInfo:
+    """Return `device`; refuse one that a request by serial would not reach."""
+    if device.serial_exact:
+        return device
+    msg = (
+        f"device {_shown(device.serial)} cannot be chosen: its serial is not valid"
+        " UTF-8, so a request by it could reach another device (AdbClient can"
+        " reach it by its transport_id)"
+    )
+    raise DeviceNotFoundError(
+        msg,
+        details={
+            "serial": device.serial,
+            "reason": "serial_not_exact",
+            "transport_id": device.transport_id,
+        },
+    )
+
+
 def _select_requested(candidates: Sequence[DeviceInfo], serial: str) -> DeviceInfo:
-    for candidate in candidates:
+    # One whose serial is exactly this comes before one that only looks so.
+    for candidate in sorted(candidates, key=lambda d: not d.serial_exact):
         if candidate.serial != serial:
             continue
         if candidate.state == READY_STATE:
-            return candidate
+            return _exact(candidate)
         raise _state_error(
             candidate.state,
             f"device {serial!r} is {_shown(candidate.state)}",
@@ -149,11 +169,13 @@ def select_device(
     The requested serial is `serial`, else ``ANDROID_SERIAL`` (empty counts as
     unset). An empty `serial` argument is a request for a device named ``""``,
     which is not connected. Without a requested serial, only devices in the
-    ``device`` state count.
+    ``device`` state count. A device whose `serial_exact` is False is never
+    chosen: a request by its serial could reach another one.
 
     Raises:
         TypeError: `serial` is not a string.
-        DeviceNotFoundError: The requested device is absent, or none is connected.
+        DeviceNotFoundError: The requested device is absent, none is connected, or
+            the serial of the only choice is not exact.
         MultipleDevicesError: More than one usable device and none requested.
         DeviceUnauthorizedError: The only candidates wait for authorization.
         DeviceOfflineError: The only candidates are in another unusable state.
@@ -165,7 +187,7 @@ def select_device(
         return _select_requested(candidates, requested)
     ready = [c for c in candidates if c.state == READY_STATE]
     if len(ready) == 1:
-        return ready[0]
+        return _exact(ready[0])
     if len(ready) > 1:
         serials = [c.serial for c in ready]
         raise MultipleDevicesError(
@@ -242,8 +264,8 @@ def devices(
 class DeviceDetails:
     """A listed device with what could be learned about it.
 
-    `api_level` and `emulator` are None for a device that is not ready and for a
-    value that could not be read.
+    `api_level` and `emulator` are None for a device that is not ready or whose
+    `serial_exact` is False, and for a value that could not be read.
     """
 
     info: DeviceInfo
@@ -272,8 +294,8 @@ def device_details(
     """List the devices and ask each ready one for its API level and kind.
 
     One client and one device listing serve every query. A property that
-    cannot be read is None; it never fails the listing. `tool_variable` is as
-    for `devices`.
+    cannot be read is None; it never fails the listing. A device whose
+    `serial_exact` is False is not asked. `tool_variable` is as for `devices`.
     """
     client = _make_client(
         adb_server, adb, start_server=start_server, tool_variable=tool_variable
@@ -282,7 +304,7 @@ def device_details(
     for info in client.devices():
         api_level: int | None = None
         emulator: bool | None = None
-        if info.state == READY_STATE:
+        if info.state == READY_STATE and info.serial_exact:
             level = _getprop(client, info.serial, "ro.build.version.sdk")
             api_level = None if level is None else ascii_int(level)
             qemu = _getprop(client, info.serial, "ro.kernel.qemu")

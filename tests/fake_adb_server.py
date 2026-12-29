@@ -129,13 +129,12 @@ def _receive(
         if sock.fileno() != -1:
             selector.register(sock, selectors.EVENT_READ)
         while True:
-            stop = given_up()
-            left = min(end, stop) - _perf_counter()
+            left = min(end, given_up()) - _perf_counter()
             # A closed socket is never readable: recv says what is wrong.
             if sock.fileno() == -1 or selector.select(min(max(left, 0), _STOP_SLICE)):
                 return sock.recv(size)
             if left <= 0:
-                if end <= stop:
+                if end <= given_up():  # asked again: it may have been set since
                     raise TimeoutError
                 return None
 
@@ -892,12 +891,12 @@ class FakeAdbServer:
             daemon=True,
         )
         try:
+            allow_port(server.server_address[1])
             thread.start()
-        except RuntimeError:  # no thread to be had: nothing would answer a stop
+        except BaseException:  # nothing would answer a stop
             server.server_close()
             raise
         self._server, self._thread, self._stop = server, thread, server.stop
-        allow_port(self.port)
         _running[self.port] = self
 
     def _stop_and_report(self) -> list[str]:

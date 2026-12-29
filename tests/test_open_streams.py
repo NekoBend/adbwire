@@ -245,6 +245,56 @@ def test_the_earlier_of_two_ends_counts_also_when_both_have_passed(
             assert fake_adb_server._receive(sock, 1, lambda: given_up, timeout) is None
 
 
+def test_a_stop_that_comes_during_the_last_look_is_not_missed(
+    server: FakeAdbServer,
+) -> None:
+    ends = itertools.chain([float("inf")], itertools.repeat(0.0))
+    with socket.create_connection(("127.0.0.1", server.port), timeout=5) as sock:
+        # The first look finds the read's own end; the stop was earlier.
+        assert fake_adb_server._receive(sock, 1, lambda: next(ends), 0) is None
+
+
+def test_the_shutdown_of_the_stop_is_not_taken_for_a_close(
+    server: FakeAdbServer,
+) -> None:
+    released = threading.Event()
+
+    def late(stream: Stream) -> None:
+        released.wait(20)
+        stream.read_line()
+
+    server.on_stream("d1", "cat", late)
+    with contextlib.closing(client_for(server).open_exec("d1", "cat")) as stream:
+
+        def release() -> None:
+            stream.read_line(timeout=10)  # the end that the shutdown makes
+            released.set()
+
+        waiting = threading.Thread(target=release, daemon=True)
+        waiting.start()
+        assert problems_of_stop(server) == [LEFT_OPEN]
+        waiting.join(20)
+
+
+def test_a_server_on_a_refused_port_leaves_nothing_behind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ports: list[int] = []
+
+    def refuse(port: int) -> None:
+        ports.append(port)
+        raise ValueError("refused")
+
+    fake = FakeAdbServer()
+    with monkeypatch.context() as patch:
+        patch.setattr(fake_adb_server, "allow_port", refuse)
+        with pytest.raises(ValueError, match="refused"):
+            fake.start()
+    assert fake._server is None
+    with FakeAdbServer(port=ports[0]):  # the port is free again
+        pass
+
+
 def test_a_server_whose_thread_cannot_start_leaves_nothing_to_stop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -835,6 +835,18 @@ def test_process_starters_are_found(source):
 
 
 @pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ("import socket\nimport subprocess as s", ["socket", "subprocess"]),
+        ("from subprocess import run", ["subprocess", "subprocess.run"]),
+        ("import _socket", ["_socket"]),
+    ],
+)
+def test_what_is_imported_from_inside_a_module_is_told_apart(source, found):
+    assert banned_imports(source, ADB_ONLY_MODULES) == found
+
+
+@pytest.mark.parametrize(
     "source",
     [
         "import os as _os\n_os.popen('x')",

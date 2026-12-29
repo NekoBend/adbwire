@@ -19,7 +19,7 @@ import pytest
 from adbwire.adb import AdbClient, ServerAddress
 
 from . import fake_adb_server
-from .fake_adb_server import FakeAdbServer
+from .fake_adb_server import FakeAdbServer, Stall, frame
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -315,6 +315,31 @@ def test_a_server_that_starts_again_has_its_new_state_before_it_serves(
         server.start()
     assert seen == [False]
     assert problems_of_stop(server) == []
+
+
+def test_a_server_that_runs_does_not_start_again(server: FakeAdbServer) -> None:
+    running = server._server
+    with pytest.raises(RuntimeError, match="already running"):
+        server.start()
+    assert server._server is running
+
+
+def test_a_handler_keeps_the_stop_of_its_own_run(server: FakeAdbServer) -> None:
+    entered = threading.Event()
+
+    def stall(_command: str) -> Stall:
+        entered.set()
+        return Stall()
+
+    server.on_shell("d1", "wait", stall)
+    with socket.create_connection(("127.0.0.1", server.port), timeout=5) as sock:
+        for request in (b"host:transport:d1", b"shell:wait"):
+            sock.sendall(frame(request))
+            if request.startswith(b"host"):
+                assert sock.recv(4) == b"OKAY"
+        assert entered.wait(20)
+        server._stop = threading.Event()  # what a start after it would publish
+        assert problems_of_stop(server) == []
 
 
 def test_a_server_whose_thread_cannot_start_leaves_nothing_to_stop(

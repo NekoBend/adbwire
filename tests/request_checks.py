@@ -32,6 +32,17 @@ VIBRATE_SCRIPT_START = (
     ' case "$sdk" in '
 )
 EXTRA = "svc power "
+# Calls that write or delete the name that they are given.
+_WRITERS = {
+    "setattr",
+    "delattr",
+    "__setattr__",
+    "__delattr__",
+    "__setitem__",
+    "__delitem__",
+    "setdefault",
+    "pop",
+}
 # What has a scope of its own, and a name for it.
 _NAMED_SCOPES = ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -76,10 +87,13 @@ class _OtherMixin:
 
 
 def writes(name: str, files: Iterable[Path], base: Path) -> set[tuple[str, str]]:
-    """Every place in `files` that binds or deletes `name` (as an attribute, a
-    name, through setattr/delattr or as a key, as in ``vars(x)["name"] = 1``), as
-    (file named from `base`, scope). A function or class of that name is one
-    too, a parameter is none."""
+    """Every place in `files` that binds or deletes `name`, as (file named from
+    `base`, scope): as an attribute or a name, as a function or class, as a key
+    (``vars(x)["name"] = 1``) or in a call of `_WRITERS` or ``update``.
+
+    The name has to stand there in full. A parameter of that name is no write,
+    and one that is put together or passed on is not found.
+    """
     found = set()
     for file, scope, nodes in _scopes(files, base):
         # ``x._floor: int`` without a value stores nothing.
@@ -127,12 +141,16 @@ def _writes_name(node: ast.AST, name: str) -> bool:
     if isinstance(node, ast.Attribute | ast.Name | ast.Subscript):
         return isinstance(node.ctx, ast.Store | ast.Del) and _own_name(node) == name
     if isinstance(node, ast.Call):
-        return (
-            _own_name(node.func) in {"setattr", "delattr"}
-            and len(node.args) >= 2
-            and isinstance(node.args[1], ast.Constant)
-            and node.args[1].value == name
-        )
+        called = _own_name(node.func)
+        names: list[object] = []
+        if called in _WRITERS:
+            names = [arg.value for arg in node.args if isinstance(arg, ast.Constant)]
+        elif called == "update":
+            names = [keyword.arg for keyword in node.keywords]
+            for arg in node.args:
+                keys = arg.keys if isinstance(arg, ast.Dict) else []
+                names += [key.value for key in keys if isinstance(key, ast.Constant)]
+        return name in names
     if isinstance(node, ast.alias):  # ``import a.b`` binds a
         return (node.asname or node.name.partition(".")[0]) == name
     if isinstance(node, ast.MatchMapping):

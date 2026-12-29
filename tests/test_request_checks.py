@@ -185,6 +185,14 @@ def test_a_computed_mark_is_named_where_it_stands(folder: Path) -> None:
         "vars(x)['_floor'] = ()",
         "x.__dict__['_floor'] = ()",
         "del vars(x)['_floor']",
+        "vars(x)['_floor'] += 1",
+        "delattr(x, '_floor')",
+        "object.__setattr__(x, '_floor', 1)",
+        "object.__delattr__(x, '_floor')",
+        "vars(x).setdefault('_floor', ())",
+        "vars(x).pop('_floor', None)",
+        "vars(x).update(_floor=())",
+        "vars(x).update({'_floor': ()})",
         "match x:\n        case {'a': 1, **_floor}: pass",
     ],
 )
@@ -201,7 +209,9 @@ def test_a_read_of_a_name_is_no_write(folder: Path) -> None:
             x._floor: int
             x._floor.y = 1
             y[x._floor] = 1
-            return x._floor or vars(x)["_floor"]
+            vars(x)["_floor"]: int
+            vars(x).update(y, a=x._floor)
+            return x._floor or vars(x)["_floor"] or getattr(x, "_floor")
         """,
     )
     assert writes("_floor", files, folder) == set()

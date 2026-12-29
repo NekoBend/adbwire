@@ -387,15 +387,16 @@ def _named_adb(value: str | os.PathLike[str], source: str, path_value: str) -> P
     path = Path(text)
     if text and not os.path.dirname(text):  # noqa: PTH120 - Path("./adb") is "adb"
         return _adb_on_path(text, source, path_value)
-    # `Path` drops a separator at the end, with which this names a directory.
-    is_directory = bool(text) and os.path.basename(text) in {"", "."}  # noqa: PTH119
-    if is_directory or not _is_file(path):
-        shown = _shown(text if is_directory else str(path))
-        msg = f"{source}: not an existing file: {shown}"
+    if not _is_file(path):
+        msg = f"{source}: not an existing file: {_shown(str(path))}"
         raise ValueError(msg)
     _check_windows_name(path, source)
     if not os.access(path, os.X_OK):
         msg = f"{source}: not an executable file: {_shown(str(path))}"
+        raise ValueError(msg)
+    if os.path.basename(text) in {"", "."}:  # noqa: PTH119 - `Path` drops that end
+        # A path that ends in a separator names a directory, and this is a file.
+        msg = f"{source}: not an existing file: {_shown(text)}"
         raise ValueError(msg)
     return path.absolute()
 
@@ -513,7 +514,9 @@ def find_adb(
 class DeviceInfo:
     """One line of ``adb devices -l``.
 
-    `serial_exact` is False when the server sent a serial that is not UTF-8.
+    `serial_exact` is False when the server sent a serial that is not UTF-8. It
+    says nothing about a plain space or a line feed in a serial, which cannot be
+    told from the end of the serial or of the line.
     `serial` then has U+FFFD where bytes could not be read. A request by it does
     not reach this device, and can reach another one whose real serial looks the
     same: use the `transport_id`, when there is one.
@@ -542,8 +545,8 @@ def ascii_int(text: str) -> int | None:
 def _split_serial(line: str) -> tuple[str, list[str]] | None:
     """Split a ``devices -l`` line into the serial and the tokens after it.
 
-    adb puts plain spaces behind the serial. Other white space belongs to it:
-    without that, two devices could seem to have the same one.
+    adb puts plain spaces behind the serial. White space of other kinds belongs
+    to it: without that, two devices could seem to have the same one.
     """
     if no_serial := _NO_SERIAL.match(line):
         return no_serial.group(), line[no_serial.end() :].split()
@@ -579,10 +582,11 @@ def parse_devices_l(text: str) -> list[DeviceInfo]:
     The state may contain spaces (``no permissions (...)``): it is everything
     after the serial up to the first token that looks like a ``key:value``
     field, whatever the key. Unknown keys are ignored and lines that cannot be
-    parsed are skipped. A line ends at a line feed and a serial at the first
-    plain space, whatever else is in it. The serial of a device without one is
-    the literal ``(no serial number)``. `serial_exact` is always True here: a
-    text no longer shows what the server sent.
+    parsed are skipped. A line ends at a line feed. Plain spaces before a serial
+    are skipped, and the next one ends it; it keeps white space of other kinds.
+    The serial of a device without one is the literal ``(no serial number)``.
+    `serial_exact` is always True here: a text no longer shows what the server
+    sent.
     """
     devices = (_parse_device_line(line) for line in text.split("\n"))
     return [device for device in devices if device is not None]

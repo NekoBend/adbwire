@@ -100,3 +100,12 @@ def test_a_path_that_names_a_directory_is_not_taken_as_adb(
     with pytest.raises(ValueError, match=r"^adb: not an existing file: ") as caught:
         adb._named_adb(f"{path}{end}", "adb", "")
     assert str(caught.value).endswith(f"adb.exe{end}")
+
+
+@pytest.mark.parametrize("end", ["", "/", "/."])
+def test_the_error_of_a_path_that_was_refused_before_is_the_same(
+    tmp_path: Path, end: str
+) -> None:
+    with pytest.raises(ValueError, match="not an existing file") as caught:
+        adb._named_adb(f"{tmp_path}{end}", "adb", "")
+    assert str(caught.value) == f"adb: not an existing file: {tmp_path}"

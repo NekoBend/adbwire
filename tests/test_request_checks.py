@@ -44,9 +44,9 @@ def test_the_marks_of_every_kind_of_scope_are_counted_once(folder: Path) -> None
     assert read_only_sites(files, folder) == {
         ("a.py", "<module>"): 1,
         ("a.py", "C"): 1,
-        ("a.py", "plain"): 3,
-        ("a.py", "inner"): 1,
-        ("a.py", "later"): 1,
+        ("a.py", "C.plain"): 3,
+        ("a.py", "C.plain.inner"): 1,
+        ("a.py", "C.later"): 1,
     }
 
 
@@ -62,33 +62,59 @@ def test_what_is_not_marked_read_only_is_not_counted(folder: Path) -> None:
         """,
     )
     assert read_only_sites(files, folder) == {}
-    assert computed_marks(files, folder) == set()
+    assert computed_marks(files, folder) == {}
 
 
-def test_marks_behind_two_stars_are_seen(folder: Path) -> None:
+def test_keywords_behind_two_stars_are_never_read(folder: Path) -> None:
     files = write(
         folder,
         """
         def written_out(x):
             x._shell("a", **{"read_only": True})
-        def computed(x, flag):
-            x._shell("a", **{"read_only": flag})
         def unknown(x, more):
             x._shell("a", **more)
-        def unknown_key(x, key):
-            x._shell("a", **{key: True})
-        def nested(x, more):
-            x._shell("a", **{**more})
+            x._shell("b", **more)
         def no_request(x, more):
             x.other("a", **more)
         """,
     )
-    assert read_only_sites(files, folder) == {("a.py", "written_out"): 1}
+    assert read_only_sites(files, folder) == {}
     assert computed_marks(files, folder) == {
-        ("a.py", "computed", "read_only"),
-        ("a.py", "unknown", "**"),
-        ("a.py", "unknown_key", "**"),
-        ("a.py", "nested", "**"),
+        ("a.py", "written_out", "**"): 1,
+        ("a.py", "unknown", "**"): 2,
+    }
+
+
+def test_methods_of_one_name_are_told_apart(folder: Path) -> None:
+    files = write(
+        folder,
+        """
+        class A:
+            def f(self, flag):
+                self._shell("a", read_only=True)
+        class B:
+            def f(self, flag):
+                self._shell("a", read_only=flag)
+                self._shell("b", read_only=flag)
+        """,
+    )
+    assert read_only_sites(files, folder) == {("a.py", "A.f"): 1}
+    assert computed_marks(files, folder) == {("a.py", "B.f", "read_only"): 2}
+
+
+def test_the_head_of_a_definition_is_in_the_scope_around_it(folder: Path) -> None:
+    files = write(
+        folder,
+        """
+        class C(x._shell("base", read_only=True)):
+            @x._shell("decorator", read_only=True)
+            def f(self, a=x._shell("default", read_only=True)):
+                pass
+        """,
+    )
+    assert read_only_sites(files, folder) == {
+        ("a.py", "<module>"): 1,
+        ("a.py", "C"): 2,
     }
 
 
@@ -106,8 +132,8 @@ def test_a_computed_mark_is_named_where_it_stands(folder: Path) -> None:
         """,
     )
     assert computed_marks(files, folder) == {
-        ("a.py", "outer", "changing"),
-        ("a.py", "inner", "read_only"),
+        ("a.py", "outer", "changing"): 1,
+        ("a.py", "outer.inner", "read_only"): 1,
     }
 
 
@@ -122,6 +148,9 @@ def test_a_computed_mark_is_named_where_it_stands(folder: Path) -> None:
         "(_floor := 1)",
         "setattr(x, '_floor', 1)",
         "a, x._floor = 1, 2",
+        "for x._floor in y: pass",
+        "with y as x._floor: pass",
+        "[x for x._floor in y]",
     ],
 )
 def test_every_write_of_a_name_is_found(folder: Path, line: str) -> None:
@@ -130,5 +159,8 @@ def test_every_write_of_a_name_is_found(folder: Path, line: str) -> None:
 
 
 def test_a_read_of_a_name_is_no_write(folder: Path) -> None:
-    files = write(folder, "def f(x):\n    x._floor: int\n    return x._floor\n")
+    files = write(
+        folder,
+        "def f(x):\n    x._floor: int\n    x._floor.y = 1\n    return x._floor\n",
+    )
     assert writes("_floor", files, folder) == set()

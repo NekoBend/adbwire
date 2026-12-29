@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import types
+from collections import Counter
 from typing import TYPE_CHECKING, ClassVar
 
 if TYPE_CHECKING:
@@ -76,60 +77,53 @@ class _OtherMixin:
 
 def writes(name: str, files: Iterable[Path], base: Path) -> set[tuple[str, str]]:
     """Every place in `files` that assigns or deletes `name` (as an attribute,
-    a name or through setattr/delattr), as (file named from `base`, enclosing
-    class or function)."""
-    return {
-        (file, where)
-        for file, where, nodes in _scopes(files, base)
-        if any(_writes_name(node, name) for node in nodes)
-    }
+    a name or through setattr/delattr), as (file named from `base`, scope)."""
+    found = set()
+    for file, scope, nodes in _scopes(files, base):
+        # ``x._floor: int`` without a value stores nothing.
+        bare = {
+            node.target
+            for node in nodes
+            if isinstance(node, ast.AnnAssign) and node.value is None
+        }
+        if any(node not in bare and _writes_name(node, name) for node in nodes):
+            found.add((file, scope))
+    return found
 
 
 def _scopes(
     files: Iterable[Path], base: Path
 ) -> Iterator[tuple[str, str, list[ast.AST]]]:
-    """(file named from `base`, class or function, the nodes of its own) for
-    every scope in `files`; a node is in one scope, the nearest around it."""
+    """(file named from `base`, scope, the nodes of its own) for the module and
+    every class and function in `files`.
+
+    A scope is named with those around it, such as ``Class.method``. A node is
+    in one scope only: the decorators, defaults and bases of a class or function
+    are in the one around it, and a lambda has no scope of its own.
+    """
     for path in sorted(files):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
         file = path.relative_to(base).as_posix()
-        for scope in ast.walk(tree):
-            if isinstance(scope, ast.Module | _NAMED_SCOPES):
-                where = getattr(scope, "name", "<module>")
-                children = ast.iter_child_nodes(scope)
-                nodes = [node for child in children for node in _same_scope(child)]
-                yield file, where, nodes
-
-
-def _same_scope(node: ast.AST) -> list[ast.AST]:
-    """`node` and what it holds, down to (not into) a nested class or function."""
-    if isinstance(node, _NAMED_SCOPES):
-        return []
-    nodes = [node]
-    for child in ast.iter_child_nodes(node):
-        nodes.extend(_same_scope(child))
-    return nodes
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        waiting: list[tuple[str, list[ast.stmt]]] = [("", tree.body)]
+        while waiting:
+            scope, body = waiting.pop()
+            nodes: list[ast.AST] = []
+            todo: list[ast.AST] = list(body)
+            while todo:
+                node = todo.pop()
+                children = list(ast.iter_child_nodes(node))
+                if isinstance(node, _NAMED_SCOPES):
+                    waiting.append((f"{scope}.{node.name}".lstrip("."), node.body))
+                    children = [child for child in children if child not in node.body]
+                nodes.append(node)
+                todo.extend(children)
+            yield file, scope or "<module>", nodes
 
 
 def _writes_name(node: ast.AST, name: str) -> bool:
-    targets: list[ast.expr] = []
-    if isinstance(node, ast.Assign):
-        targets = list(node.targets)
-    elif isinstance(node, ast.AugAssign | ast.AnnAssign) and (
-        not isinstance(node, ast.AnnAssign) or node.value is not None
-    ):
-        targets = [node.target]
-    elif isinstance(node, ast.Delete):
-        targets = list(node.targets)
-    elif isinstance(node, ast.NamedExpr):
-        targets = [node.target]
-    if any(
-        (isinstance(t, ast.Attribute) and t.attr == name)
-        or (isinstance(t, ast.Name) and t.id == name)
-        for target in targets
-        for t in ast.walk(target)
-    ):
-        return True
+    if isinstance(node, ast.Attribute | ast.Name):
+        own = node.attr if isinstance(node, ast.Attribute) else node.id
+        return own == name and isinstance(node.ctx, ast.Store | ast.Del)
     return (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
@@ -187,68 +181,54 @@ class _Odd(str):
         return False
 
 
-def _is_request(call: ast.Call) -> bool:
-    return isinstance(call.func, ast.Attribute) and call.func.attr in {
-        "_shell",
-        "_shell_text",
-        "_call",
-    }
+def _requests(nodes: Iterable[ast.AST]) -> Iterator[ast.Call]:
+    """The calls of a method named `_shell`, `_shell_text` or `_call`.
 
-
-def _arguments(call: ast.Call) -> list[tuple[str, ast.expr]]:
-    """The keyword arguments of `call`, also those of a dict written out behind
-    ``**``. ``**`` stands for what cannot be read."""
-    found: list[tuple[str, ast.expr]] = []
-    for keyword in call.keywords:
-        if keyword.arg is not None:
-            found.append((keyword.arg, keyword.value))
-        elif isinstance(keyword.value, ast.Dict):
-            for key, value in zip(
-                keyword.value.keys, keyword.value.values, strict=True
-            ):
-                name = key.value if isinstance(key, ast.Constant) else None
-                found.append((name if isinstance(name, str) else "**", value))
-        else:
-            found.append(("**", keyword.value))
-    return found
+    They are known by that name alone: one that goes through another name, such
+    as ``send = device._shell``, is not found.
+    """
+    for node in nodes:
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"_shell", "_shell_text", "_call"}
+        ):
+            yield node
 
 
 def _marked(call: ast.Call) -> bool:
-    for name, value in _arguments(call):
-        if name == "read_only" and isinstance(value, ast.Constant):
-            return value.value is True
-        if name == "changing" and isinstance(value, ast.Constant):
-            return value.value is False
+    for keyword in call.keywords:
+        if keyword.arg == "read_only" and isinstance(keyword.value, ast.Constant):
+            return keyword.value.value is True
+        if keyword.arg == "changing" and isinstance(keyword.value, ast.Constant):
+            return keyword.value.value is False
     return False
 
 
 def read_only_sites(files: Iterable[Path], base: Path) -> dict[tuple[str, str], int]:
-    """(file named from `base`, nearest class or function): how many requests
-    through `_shell`, `_shell_text` or `_call` it marks read-only."""
-    found: dict[tuple[str, str], int] = {}
-    for file, where, nodes in _scopes(files, base):
-        count = sum(
-            isinstance(node, ast.Call) and _is_request(node) and _marked(node)
-            for node in nodes
+    """(file named from `base`, scope): how many requests it marks read-only."""
+    return Counter(
+        (file, scope)
+        for file, scope, nodes in _scopes(files, base)
+        for call in _requests(nodes)
+        if _marked(call)
+    )
+
+
+def computed_marks(
+    files: Iterable[Path], base: Path
+) -> dict[tuple[str, str, str], int]:
+    """(file named from `base`, scope, keyword): how many requests have a
+    ``read_only`` or ``changing`` that is not a literal. The keyword is ``**``
+    for keywords behind two stars, which are never read."""
+    return Counter(
+        (file, scope, keyword.arg or "**")
+        for file, scope, nodes in _scopes(files, base)
+        for call in _requests(nodes)
+        for keyword in call.keywords
+        if keyword.arg is None
+        or (
+            keyword.arg in {"read_only", "changing"}
+            and not isinstance(keyword.value, ast.Constant)
         )
-        if count:
-            found[file, where] = found.get((file, where), 0) + count
-    return found
-
-
-def computed_marks(files: Iterable[Path], base: Path) -> set[tuple[str, str, str]]:
-    """(file named from `base`, nearest class or function, keyword) of every
-    ``read_only`` or ``changing`` argument of a request that is not a literal,
-    and ``**`` for a request whose keywords cannot be read."""
-    computed: set[tuple[str, str, str]] = set()
-    for file, where, nodes in _scopes(files, base):
-        for node in nodes:
-            if not (isinstance(node, ast.Call) and _is_request(node)):
-                continue
-            for name, value in _arguments(node):
-                if name == "**" or (
-                    name in {"read_only", "changing"}
-                    and not isinstance(value, ast.Constant)
-                ):
-                    computed.add((file, where, name))
-    return computed
+    )

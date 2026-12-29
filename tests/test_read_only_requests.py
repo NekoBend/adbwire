@@ -35,8 +35,8 @@ VIBRATE_START = (
 
 # The only marks that are not literal: the pin hands its own flags on.
 FORWARDING = {
-    ("adbwire/pin.py", "_shell", "read_only"),
-    ("adbwire/pin.py", "_shell_text", "changing"),
+    ("adbwire/pin.py", "_PinMixin._shell", "read_only"): 1,
+    ("adbwire/pin.py", "_PinMixin._shell_text", "changing"): 1,
 }
 
 

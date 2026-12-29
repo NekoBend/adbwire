@@ -125,7 +125,13 @@ class FileModificationBlockedError(RuntimeError):
 
 
 class _GuardState:
-    """What the audit hook needs; None while no test is running."""
+    """What the audit hook needs; None while no test is running.
+
+    That includes fixtures of class, module and session scope: they are set up
+    before the guards of a test are armed, or end after them. Nothing is refused
+    there, so such a fixture must not start a process, connect or change a file
+    of the repository.
+    """
 
     connections: list[tuple[object, ...]] | None = None
     processes: list[list[str]] | None = None

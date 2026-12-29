@@ -289,7 +289,7 @@ def test_a_server_on_a_refused_port_leaves_nothing_behind(
     fake = FakeAdbServer()
     with monkeypatch.context() as patch:
         patch.setattr(fake_adb_server, "allow_port", refuse)
-        patch.setattr(threading.Thread, "start", started.append)
+        patch.setattr(threading.Thread, "start", lambda thread: started.append(thread))
         with pytest.raises(ValueError, match="refused"):
             fake.start()
     assert fake._server is None

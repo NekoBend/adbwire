@@ -892,12 +892,14 @@ class FakeAdbServer:
         )
         # Before the first request: a handler must not see the stop of an
         # earlier run.
+        stopped = self._stop
         self._server, self._thread, self._stop = server, thread, server.stop
         try:
             allow_port(self.port)
             thread.start()
         except BaseException:  # nothing would answer a stop
             self._server = self._thread = None
+            self._stop = stopped  # still set for a handler of an earlier run
             server.server_close()
             raise
         _running[self.port] = self

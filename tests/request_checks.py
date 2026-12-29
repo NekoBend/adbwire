@@ -42,6 +42,7 @@ _WRITERS = {
     "__delitem__",
     "setdefault",
     "pop",
+    "update",
 }
 # What has a scope of its own, and a name for it.
 _NAMED_SCOPES = ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
@@ -89,10 +90,11 @@ class _OtherMixin:
 def writes(name: str, files: Iterable[Path], base: Path) -> set[tuple[str, str]]:
     """Every place in `files` that binds or deletes `name`, as (file named from
     `base`, scope): as an attribute or a name, as a function or class, as a key
-    (``vars(x)["name"] = 1``) or in a call of `_WRITERS` or ``update``.
+    (``vars(x)["name"] = 1``) or in a call of `_WRITERS`.
 
-    The name has to stand there in full. A parameter of that name is no write,
-    and one that is put together or passed on is not found.
+    Such a call counts when the name stands anywhere in it, so also as a mere
+    value: better one place too many than one too few. A name that is put
+    together or passed on is not found, and a parameter of that name is no write.
     """
     found = set()
     for file, scope, nodes in _scopes(files, base):
@@ -141,16 +143,11 @@ def _writes_name(node: ast.AST, name: str) -> bool:
     if isinstance(node, ast.Attribute | ast.Name | ast.Subscript):
         return isinstance(node.ctx, ast.Store | ast.Del) and _own_name(node) == name
     if isinstance(node, ast.Call):
-        called = _own_name(node.func)
-        names: list[object] = []
-        if called in _WRITERS:
-            names = [arg.value for arg in node.args if isinstance(arg, ast.Constant)]
-        elif called == "update":
-            names = [keyword.arg for keyword in node.keywords]
-            for arg in node.args:
-                keys = arg.keys if isinstance(arg, ast.Dict) else []
-                names += [key.value for key in keys if isinstance(key, ast.Constant)]
-        return name in names
+        return _own_name(node.func) in _WRITERS and any(
+            (isinstance(inner, ast.Constant) and inner.value == name)
+            or (isinstance(inner, ast.keyword) and inner.arg == name)
+            for inner in ast.walk(node)
+        )
     if isinstance(node, ast.alias):  # ``import a.b`` binds a
         return (node.asname or node.name.partition(".")[0]) == name
     if isinstance(node, ast.MatchMapping):

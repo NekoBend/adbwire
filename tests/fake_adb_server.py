@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import re
+import select
 import socket
 import socketserver
 import struct
@@ -100,10 +101,48 @@ class Push:
     chunks: tuple[int, ...]
 
 
-# How often a stream that waits for input looks whether the server stops.
+# How often a handler that waits for input looks whether the server stops.
 _STOP_SLICE = 0.05
-# How long `FakeAdbServer.stop` lets a stream end whose client is done.
+# How long `FakeAdbServer.stop` lets the streams end whose clients are done.
 _STREAM_GRACE = 1.0
+# How long it then waits for the handlers.
+_JOIN_LIMIT = 10.0
+
+
+def _receive(
+    sock: socket.socket, size: int, stop: threading.Event, timeout: float | None = None
+) -> bytes:
+    """``sock.recv(size)``, or nothing when the server stops.
+
+    `timeout` is the most time to wait, by default the one `sock` has, which it
+    keeps. It looks for the stop itself: on Windows a read that has begun does
+    not always end when another thread shuts the socket down.
+    """
+    own = sock.gettimeout()
+    limit = own if timeout is None else timeout
+    end = None if limit is None else _perf_counter() + limit
+    try:
+        while not stop.is_set():
+            left = _STOP_SLICE if end is None else end - _perf_counter()
+            sock.settimeout(min(max(left, 0.001), _STOP_SLICE))
+            try:
+                return sock.recv(size)
+            except TimeoutError:
+                if end is not None and _perf_counter() >= end:
+                    raise
+        return b""
+    finally:
+        if sock.fileno() != -1:
+            sock.settimeout(own)
+
+
+def _is_closed(sock: socket.socket) -> bool:
+    """Whether the other side has closed `sock`, or it is closed here."""
+    try:
+        readable, _, _ = select.select([sock], [], [], 0)
+        return bool(readable) and sock.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):  # reset, or closed by the handler
+        return True
 
 
 class Stream:
@@ -120,23 +159,6 @@ class Stream:
         self._pending = b""
         self.eof = False
 
-    def _recv(self) -> bytes:
-        """Some input, or nothing when it ended or the server stops.
-
-        It looks for the stop itself: on Windows a read that has begun does not
-        always end when another thread shuts the socket down.
-        """
-        self._sock.settimeout(_STOP_SLICE)
-        try:
-            while not self._stop.is_set():
-                try:
-                    return self._sock.recv(4096)
-                except TimeoutError:
-                    continue
-            return b""
-        finally:
-            self._sock.settimeout(None)
-
     def send(self, data: bytes) -> None:
         """Print `data` as the command's output."""
         self._sock.sendall(data)
@@ -152,7 +174,7 @@ class Stream:
     def read_line(self) -> bytes | None:
         """Read the input up to a line feed (not included); None at its end."""
         while b"\n" not in self._pending:
-            chunk = self._recv()
+            chunk = _receive(self._sock, 4096, self._stop)
             if not chunk:
                 self.eof = True
                 rest, self._pending = self._pending, b""
@@ -174,13 +196,10 @@ class Stream:
             return True
         if self.eof:
             return True
-        self._sock.settimeout(timeout)
         try:
-            chunk = self._sock.recv(1)
+            chunk = _receive(self._sock, 1, self._stop, timeout)
         except TimeoutError:
             return False
-        finally:
-            self._sock.settimeout(None)
         if not chunk:
             self.eof = True
         return True
@@ -215,8 +234,9 @@ class _Server(socketserver.ThreadingTCPServer):
     # the accept loop could fill a backlog of 5, and the client then gets
     # "cannot connect to the adb server: timed out".
     request_queue_size = 128
-    daemon_threads = False
-    block_on_close = True
+    # `FakeAdbServer.stop` waits for the handlers itself, and not without end.
+    daemon_threads = True
+    block_on_close = False
 
     def __init__(self, fake: FakeAdbServer, port: int) -> None:
         self.fake = fake
@@ -240,18 +260,23 @@ class _Handler(socketserver.BaseRequestHandler):
         # Without this, Nagle's algorithm may merge small writes into one
         # segment, and "chunked" replies would not really arrive in pieces.
         self.request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        fake._track(self.request, add=True)
+        if not fake._begin(self.request):
+            return
         try:
             self._serve(fake)
         except OSError:
             return
         finally:
-            fake._track(self.request, add=False)
+            fake._end(self.request)
+
+    @property
+    def _stop(self) -> threading.Event:
+        return cast("_Server", self.server).fake._stop
 
     def _recv_exact(self, size: int) -> bytes | None:
         data = b""
         while len(data) < size:
-            chunk = self.request.recv(size - len(data))
+            chunk = _receive(self.request, size - len(data), self._stop)
             if not chunk:
                 return None
             data += chunk
@@ -289,7 +314,7 @@ class _Handler(socketserver.BaseRequestHandler):
         # Closing with unread input would send a RST that can destroy the FAIL
         # before the client reads it: finish the reply, then discard to EOF.
         self.request.shutdown(socket.SHUT_WR)
-        while self.request.recv(4096):
+        while _receive(self.request, 4096, self._stop):
             pass
 
     def _serve(self, fake: FakeAdbServer) -> None:
@@ -436,9 +461,10 @@ class _Handler(socketserver.BaseRequestHandler):
         for matcher, handler in fake._streams.get(serial, []):
             if _matches(matcher, command):
                 # Known before the client can go on and stop the server.
-                with fake._stream(f"{request} on {serial}"):
-                    self._send(fake, OKAY)
-                    handler(Stream(self.request, fake._stop))
+                with fake._stream(f"{request} on {serial}", self.request) as admitted:
+                    if admitted:
+                        self._send(fake, OKAY)
+                        handler(Stream(self.request, fake._stop))
                 return True
         return False
 
@@ -571,9 +597,12 @@ class FakeAdbServer:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._connections: set[socket.socket] = set()
-        # The streams whose handler runs now, by a number of their own.
-        self._open_streams: dict[int, str] = {}
+        self._handlers: set[threading.Thread] = set()
+        # The streams whose handler runs now, and whether `stop` has begun, after
+        # which no other one is served.
+        self._open_streams: dict[socket.socket, str] = {}
         self._streams_changed = threading.Condition()
+        self._closing = False
         self._server: _Server | None = None
         self._thread: threading.Thread | None = None
         # The time of the last accept and the gap before it (real clock).
@@ -825,6 +854,8 @@ class FakeAdbServer:
 
     def start(self) -> None:
         """Start listening in a background thread."""
+        self._closing = False
+        self._stop.clear()
         self._server = _Server(self, self._requested_port)
         allow_port(self.port)
         self._thread = threading.Thread(
@@ -837,35 +868,52 @@ class FakeAdbServer:
         _running[self.port] = self
 
     @contextlib.contextmanager
-    def _stream(self, name: str) -> Generator[None]:
-        """Keep `name` among the open streams while its handler runs."""
+    def _stream(self, name: str, sock: socket.socket) -> Generator[bool]:
+        """Keep the stream `name` on `sock` among the open ones while its handler
+        runs; False when the server is about to stop and serves none."""
         with self._streams_changed:
-            number = max(self._open_streams, default=0) + 1
-            self._open_streams[number] = name
+            admitted = not self._closing
+            if admitted:
+                self._open_streams[sock] = name
         try:
-            yield
+            yield admitted
         finally:
             with self._streams_changed:
-                del self._open_streams[number]
+                self._open_streams.pop(sock, None)
                 self._streams_changed.notify_all()
 
     def _streams_left_open(self) -> list[str]:
-        """The streams that do not end by themselves within `_STREAM_GRACE`."""
+        """The streams that no client has closed within `_STREAM_GRACE`."""
+        end = _perf_counter() + _STREAM_GRACE
         with self._streams_changed:
-            self._streams_changed.wait_for(
-                lambda: not self._open_streams, _STREAM_GRACE
-            )
-            return sorted(self._open_streams.values())
+            self._closing = True
+            while True:
+                left = sorted(
+                    name
+                    for sock, name in self._open_streams.items()
+                    if not _is_closed(sock)
+                )
+                if not left or _perf_counter() >= end:
+                    return left
+                self._streams_changed.wait(_STOP_SLICE)
 
-    def stop(self, *, check: bool = True) -> None:
-        """Stop the server and wait for every thread to end.
+    def _join_handlers(self) -> list[str]:
+        """Wait for the handlers; the names of those that do not end."""
+        end = _perf_counter() + _JOIN_LIMIT
+        with self._lock:  # none is added any more (see `_begin`)
+            handlers = list(self._handlers)
+        for thread in handlers:
+            thread.join(max(end - _perf_counter(), 0))
+        return sorted(thread.name for thread in handlers if thread.is_alive())
 
-        A stream that a test did not close makes this fail and name it, unless
-        `check` is False. The server is stopped in either case.
-        """
+    def _stop_and_report(self) -> list[str]:
+        """Stop the server; what a test has to be told, if anything."""
         if self._server is None:
-            return
-        left_open = self._streams_left_open()
+            return []
+        problems = [
+            f"a stream was left open (the test has to close it): {name}"
+            for name in self._streams_left_open()
+        ]
         _running.pop(self.port, None)
         self._stop.set()
         self._server.shutdown()
@@ -878,11 +926,19 @@ class FakeAdbServer:
         self._server.server_close()
         if self._thread is not None:
             self._thread.join()
+        problems += [f"a handler did not end: {name}" for name in self._join_handlers()]
         self._server = None
         self._thread = None
-        if check and left_open:
-            msg = f"the test left streams open (close them): {', '.join(left_open)}"
-            raise AssertionError(msg)
+        return problems
+
+    def stop(self) -> None:
+        """Stop the server and wait for its threads to end.
+
+        A stream that the test did not close, or a handler that does not end,
+        makes this fail and is named. The server is stopped all the same.
+        """
+        if problems := self._stop_and_report():
+            raise AssertionError("; ".join(problems))
 
     def _note_accept(self) -> None:
         now = _perf_counter()
@@ -901,10 +957,8 @@ class FakeAdbServer:
             state["since_last_accept_s"] = _perf_counter() - self._last_accept
         if self._accept_gap is not None:
             state["last_accept_gap_s"] = self._accept_gap
-        # socketserver keeps the handler threads it started (block_on_close)
-        # in an instance list, made at the first request.
-        threads = vars(self._server).get("_threads", []) if self._server else []
-        state["handler_threads"] = sum(1 for t in list(threads) if t.is_alive())
+        with self._lock:
+            state["handler_threads"] = sum(t.is_alive() for t in self._handlers)
         return state
 
     def listening_socket(self) -> socket.socket:
@@ -914,12 +968,19 @@ class FakeAdbServer:
             raise RuntimeError(msg)
         return self._server.socket
 
-    def _track(self, sock: socket.socket, *, add: bool) -> None:
+    def _begin(self, sock: socket.socket) -> bool:
+        """Note a connection and its thread; False when the server has stopped,
+        so that no handler begins to read behind the back of `stop`."""
         with self._lock:
-            if add:
-                self._connections.add(sock)
-            else:
-                self._connections.discard(sock)
+            if self._stop.is_set():
+                return False
+            self._connections.add(sock)
+            self._handlers.add(threading.current_thread())
+            return True
+
+    def _end(self, sock: socket.socket) -> None:
+        with self._lock:
+            self._connections.discard(sock)
 
     def __enter__(self) -> Self:
         self.start()
@@ -931,5 +992,9 @@ class FakeAdbServer:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        # Not over an error of the test itself.
-        self.stop(check=exc_type is None)
+        problems = self._stop_and_report()
+        if exc is None and problems:
+            raise AssertionError("; ".join(problems))
+        if exc is not None:  # the error of the test comes first
+            for problem in problems:
+                exc.add_note(f"fake adb server: {problem}")

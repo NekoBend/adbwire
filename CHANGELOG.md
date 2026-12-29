@@ -7,34 +7,45 @@ release may change the API.
 
 ## [Unreleased]
 
-What the first alpha will hold. The README describes each point, its rules and
-its limits.
+What the first alpha, 0.1.0a1, will hold. The [README](README.md) states the
+rules and the limits of each point; the entries here only name them.
 
 ### Added
 
 - `adbwire.adb.AdbClient`: a client for the adb server that needs nothing but
-  the standard library. It reads the server's version and the device list, runs
-  commands with the `shell:` and `exec:` services (`shell`, `exec_out`), keeps a
-  command open for input and output (`open_exec`), and writes a file to the
-  device (`push`). Every wait has a limit.
-- The start of the adb server when none runs, no address was chosen and
-  `start_server` is true. `start_timeout` limits the whole start, and the
-  details of the error show the exit status and the first output of adb, up to
-  `start_output_limit` characters.
+  the standard library. It is made with a `ServerAddress`, such as
+  `resolve_server_address()` returns. `server_version` and `devices` ask the
+  server, `shell` and `exec_out` run a command and return its output, and `push`
+  writes a file to the device. `open_exec` returns an `ExecStream` with `send`
+  and `read_line`, which a `with` statement closes. A timeout is a limit for
+  silence or for a whole answer, depending on the request.
+- The start of the adb server with `adb start-server`, when none answers, the
+  client was given an adb program and the default address, and `start_server` is
+  true. `start_timeout` is one time budget for adb and the attempts to connect
+  after it; stopping adb can take longer. When no server comes up, the details of
+  the error have `start_exit_status` and `start_output`, as far as they are
+  known; `start_output_limit` sets how much of the output is kept.
 - `adbwire.adb.resolve_server_address` and `adbwire.adb.find_adb`: the address
-  of the server and the adb program, chosen from an argument, the variables that
-  adb reads and `ADBWIRE_ADB`, `PATH`, or the SDK folders. Relative folders and
-  the current folder are never searched for adb.
-- `adbwire.select`: `devices`, `select_device` and `device_details` list the
-  devices, choose one by its serial or `ANDROID_SERIAL`, and read the API level
-  and whether it is an emulator.
-- A pin for the device objects of the tools built on adbwire: requests stay on
-  the device whose identity was read first, also when the adb server gives it
-  another number, and stop when it cannot be proven again.
-- `DeviceInfo.serial_exact`: false for a serial that is not valid UTF-8. Such a
-  device is listed but never chosen, because a request by the shown text could
-  reach another one.
-- `adbwire.errors`: the errors, each with a fixed `code` and `details`. Text of
-  the adb server or a device is escaped in their messages.
-- Type annotations for the whole package (`py.typed`), and support for Python
-  3.12 to 3.14 on Linux and Windows.
+  of the server and the adb program, from an argument, the environment or the SDK
+  folders. A tool can name a variable of its own for adb (`tool_variable`), which
+  comes before `ADBWIRE_ADB`. A search skips relative folders; a relative path
+  that names the file itself is taken.
+- `adbwire.select.devices` and `select_device`: list the devices and choose one,
+  by its serial, by `ANDROID_SERIAL`, or because it is the only one that is
+  ready. `device_details` returns a `DeviceDetails` for each, with `api_level` and
+  `emulator`, which are `None` when they could not be read.
+- `adbwire.adb.DeviceInfo.serial_exact`: false when the server sent a serial that
+  is not valid UTF-8. `select_device` and device objects refuse such a device,
+  because a request by the shown text could reach another one. `AdbClient` can
+  reach it by its `transport_id`, when it has one.
+- A pin for the device objects of the tools built on adbwire (`pin=True` or
+  `pin_transport()`). It reads the identity of the device and checks before each
+  request that the server still lists the device under the same number. It can
+  follow the device to another number after proving the identity again. Some
+  replacements cannot be noticed; the README lists these cases.
+- `adbwire.errors`: `AdbwireError`, the base class of the errors, with a fixed
+  `code` and `details`. Its messages show text of the adb server or a device
+  escaped. `AdbVariableError`, a `ValueError`, names the environment variable
+  whose value cannot be used.
+- Type annotations for the whole package (`py.typed`). Python 3.12 or newer is
+  needed; the tests run on Linux and Windows with Python 3.12, 3.13 and 3.14.

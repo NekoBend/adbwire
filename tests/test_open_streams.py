@@ -280,6 +280,7 @@ def test_a_server_on_a_refused_port_leaves_nothing_behind(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ports: list[int] = []
+    started: list[threading.Thread] = []
 
     def refuse(port: int) -> None:
         ports.append(port)
@@ -288,11 +289,32 @@ def test_a_server_on_a_refused_port_leaves_nothing_behind(
     fake = FakeAdbServer()
     with monkeypatch.context() as patch:
         patch.setattr(fake_adb_server, "allow_port", refuse)
+        patch.setattr(threading.Thread, "start", started.append)
         with pytest.raises(ValueError, match="refused"):
             fake.start()
     assert fake._server is None
+    assert started == []
     with FakeAdbServer(port=ports[0]):  # the port is free again
         pass
+
+
+def test_a_server_that_starts_again_has_its_new_state_before_it_serves(
+    server: FakeAdbServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert problems_of_stop(server) == []
+    seen: list[bool] = []
+    start = threading.Thread.start
+
+    def look(thread: threading.Thread) -> None:
+        if thread.name == "fake-adb":
+            seen.append(server._stop.is_set())
+        start(thread)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", look)
+        server.start()
+    assert seen == [False]
+    assert problems_of_stop(server) == []
 
 
 def test_a_server_whose_thread_cannot_start_leaves_nothing_to_stop(
@@ -315,7 +337,10 @@ def test_a_server_can_start_again_after_a_stream_was_left_open(
     server.on_stream("d1", "cat", echo)
     with contextlib.closing(client_for(server).open_exec("d1", "cat")):
         assert problems_of_stop(server) == [LEFT_OPEN]
+    stopped = server._stop
     server.start()
+    assert server._stop is not stopped
+    assert not server._stop.is_set()
     with contextlib.closing(client_for(server).open_exec("d1", "cat")) as stream:
         stream.send(b"hello\n")
         assert stream.read_line(timeout=5) == b"hello"

@@ -890,13 +890,16 @@ class FakeAdbServer:
             name="fake-adb",
             daemon=True,
         )
+        # Before the first request: a handler must not see the stop of an
+        # earlier run.
+        self._server, self._thread, self._stop = server, thread, server.stop
         try:
-            allow_port(server.server_address[1])
+            allow_port(self.port)
             thread.start()
         except BaseException:  # nothing would answer a stop
+            self._server = self._thread = None
             server.server_close()
             raise
-        self._server, self._thread, self._stop = server, thread, server.stop
         _running[self.port] = self
 
     def _stop_and_report(self) -> list[str]:

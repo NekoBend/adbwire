@@ -447,9 +447,11 @@ def _search_path(path_value: str, name: str) -> Path | None:
 
     Unlike `shutil.which`, this never looks in the current directory, which
     Windows searches first, and it skips relative and empty PATH entries.
+    Quotes around an entry are removed on Windows only; elsewhere they belong to
+    the name, as for the shell.
     """
     for entry in path_value.split(os.pathsep):
-        directory = Path(entry.strip('"'))
+        directory = Path(entry.strip('"') if sys.platform == "win32" else entry)
         if not entry or not directory.is_absolute():
             continue
         candidate = directory / name

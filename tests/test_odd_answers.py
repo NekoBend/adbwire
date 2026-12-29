@@ -1,14 +1,22 @@
 """Device lists with unusual white space, an answer whose length cannot be read,
-a connection that is interrupted, and a path to adb that names a directory."""
+a connection that is interrupted, and unusual paths to adb."""
 
 from __future__ import annotations
 
+import os
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
 from adbwire import adb
-from adbwire.adb import DEFAULT_SERVER, AdbClient, ServerAddress, parse_devices_l
+from adbwire.adb import (
+    DEFAULT_SERVER,
+    AdbClient,
+    ServerAddress,
+    find_adb,
+    parse_devices_l,
+)
 from adbwire.errors import AdbError
 
 if TYPE_CHECKING:
@@ -109,3 +117,22 @@ def test_the_error_of_a_path_that_was_refused_before_is_the_same(
     with pytest.raises(ValueError, match="not an existing file") as caught:
         adb._named_adb(f"{tmp_path}{end}", "adb", "")
     assert str(caught.value) == f"adb: not an existing file: {tmp_path}"
+
+
+@pytest.mark.parametrize(
+    ("platform", "found"), [("win32", "old"), ("linux", "new"), ("darwin", "new")]
+)
+def test_quotes_around_an_entry_of_path_are_removed_on_windows_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str, found: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    name = "adb.exe" if platform == "win32" else "adb"
+    for folder in ("old", "new"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / name).write_bytes(b"")
+        (tmp_path / folder / name).chmod(0o755)
+    quoted = f'"{tmp_path / "old"}"'
+    path = os.pathsep.join([quoted, str(tmp_path / "new")])
+    assert find_adb(None, {"PATH": path}) == tmp_path / found / name
+    alone = tmp_path / "old" / name if platform == "win32" else None
+    assert find_adb(None, {"PATH": quoted}) == alone

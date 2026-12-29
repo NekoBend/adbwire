@@ -22,7 +22,7 @@ import time
 # Imported at run time, not only for type checking, so that
 # typing.get_type_hints() resolves the annotations of the public API.
 from collections.abc import Callable, Mapping  # noqa: TC003
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, NamedTuple
 
@@ -508,7 +508,13 @@ def find_adb(
 
 @dataclass(frozen=True, slots=True)
 class DeviceInfo:
-    """One line of ``adb devices -l``."""
+    """One line of ``adb devices -l``.
+
+    `serial_exact` is False when the server sent a serial that is not UTF-8.
+    `serial` then has U+FFFD where bytes could not be read. A request by it does
+    not reach this device, and can reach another one whose real serial looks the
+    same: use the `transport_id`, when there is one.
+    """
 
     serial: str
     state: str
@@ -516,6 +522,7 @@ class DeviceInfo:
     product: str | None = None
     device: str | None = None
     transport_id: int | None = None
+    serial_exact: bool = True
 
 
 def ascii_int(text: str) -> int | None:
@@ -566,10 +573,29 @@ def parse_devices_l(text: str) -> list[DeviceInfo]:
     after the serial up to the first token that looks like a ``key:value``
     field, whatever the key. Unknown keys are ignored and lines that cannot be
     parsed are skipped. The serial of a device without one is the literal
-    ``(no serial number)``.
+    ``(no serial number)``. `serial_exact` is always True here: a text no longer
+    shows what the server sent.
     """
     devices = (_parse_device_line(line) for line in text.splitlines())
     return [device for device in devices if device is not None]
+
+
+def _parse_devices(raw: bytes) -> list[DeviceInfo]:
+    """`parse_devices_l` for what the server sent, which need not be UTF-8."""
+    # Bytes that are not UTF-8 end no line in either reading, so the lines of
+    # the two match.
+    shown = raw.decode("utf-8", "replace").splitlines()
+    marked = raw.decode("utf-8", "surrogateescape").splitlines()
+    devices: list[DeviceInfo] = []
+    for line, original in zip(shown, marked, strict=True):
+        device = _parse_device_line(line)
+        head = _split_serial(original)
+        if device is None or head is None:
+            continue
+        if any("\udc80" <= char <= "\udcff" for char in head[0]):
+            device = replace(device, serial_exact=False)
+        devices.append(device)
+    return devices
 
 
 def quote_args(*args: str) -> str:
@@ -1066,7 +1092,10 @@ class AdbClient:
     does not end in time is stopped. Creating and stopping that process can make
     it take longer than that, and leaves less time for the looks; on Windows it
     can take much longer, when a process that adb left behind keeps the output
-    open. None gives adb 30 seconds. After an adb that ended with 0 the server
+    open. An adb whose output is still open when the time is over counts as one
+    that did not end in time, also when it has ended itself.
+
+    None gives adb 30 seconds. After an adb that ended with 0 the server
     is then looked for during 5 more, where one look can take the client's
     timeout. With or without a limit, there is one look after another exit
     status, and none after an adb that was stopped.
@@ -1146,8 +1175,7 @@ class AdbClient:
 
     def devices(self) -> list[DeviceInfo]:
         """List the devices the server knows (``host:devices-l``)."""
-        text = self._host_query("host:devices-l").decode("utf-8", "replace")
-        return parse_devices_l(text)
+        return _parse_devices(self._host_query("host:devices-l"))
 
     def shell(
         self,
@@ -1424,6 +1452,9 @@ class AdbClient:
         except BaseException:
             sock.close()
             raise
+        # Requests are short, and each waits for its answer.
+        with contextlib.suppress(OSError):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         return sock
 
     def _connect(self, *, no_start: bool = False) -> _Socket:

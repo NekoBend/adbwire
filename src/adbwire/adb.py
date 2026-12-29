@@ -387,8 +387,11 @@ def _named_adb(value: str | os.PathLike[str], source: str, path_value: str) -> P
     path = Path(text)
     if text and not os.path.dirname(text):  # noqa: PTH120 - Path("./adb") is "adb"
         return _adb_on_path(text, source, path_value)
-    if not _is_file(path):
-        msg = f"{source}: not an existing file: {_shown(str(path))}"
+    # `Path` drops a separator at the end, with which this names a directory.
+    is_directory = bool(text) and os.path.basename(text) in {"", "."}  # noqa: PTH119
+    if is_directory or not _is_file(path):
+        shown = _shown(text if is_directory else str(path))
+        msg = f"{source}: not an existing file: {shown}"
         raise ValueError(msg)
     _check_windows_name(path, source)
     if not os.access(path, os.X_OK):
@@ -537,11 +540,15 @@ def ascii_int(text: str) -> int | None:
 
 
 def _split_serial(line: str) -> tuple[str, list[str]] | None:
-    """Split a ``devices -l`` line into the serial and the tokens after it."""
+    """Split a ``devices -l`` line into the serial and the tokens after it.
+
+    adb puts plain spaces behind the serial. Other white space belongs to it:
+    without that, two devices could seem to have the same one.
+    """
     if no_serial := _NO_SERIAL.match(line):
         return no_serial.group(), line[no_serial.end() :].split()
-    parts = line.split()
-    return (parts[0], parts[1:]) if parts else None
+    serial, _, rest = line.lstrip(" ").partition(" ")
+    return (serial, rest.split()) if serial else None
 
 
 def _parse_device_line(line: str) -> DeviceInfo | None:
@@ -572,11 +579,12 @@ def parse_devices_l(text: str) -> list[DeviceInfo]:
     The state may contain spaces (``no permissions (...)``): it is everything
     after the serial up to the first token that looks like a ``key:value``
     field, whatever the key. Unknown keys are ignored and lines that cannot be
-    parsed are skipped. The serial of a device without one is the literal
-    ``(no serial number)``. `serial_exact` is always True here: a text no longer
-    shows what the server sent.
+    parsed are skipped. A line ends at a line feed and a serial at the first
+    plain space, whatever else is in it. The serial of a device without one is
+    the literal ``(no serial number)``. `serial_exact` is always True here: a
+    text no longer shows what the server sent.
     """
-    devices = (_parse_device_line(line) for line in text.splitlines())
+    devices = (_parse_device_line(line) for line in text.split("\n"))
     return [device for device in devices if device is not None]
 
 
@@ -584,8 +592,8 @@ def _parse_devices(raw: bytes) -> list[DeviceInfo]:
     """`parse_devices_l` for what the server sent, which need not be UTF-8."""
     # Bytes that are not UTF-8 end no line in either reading, so the lines of
     # the two match.
-    shown = raw.decode("utf-8", "replace").splitlines()
-    marked = raw.decode("utf-8", "surrogateescape").splitlines()
+    shown = raw.decode("utf-8", "replace").split("\n")
+    marked = raw.decode("utf-8", "surrogateescape").split("\n")
     devices: list[DeviceInfo] = []
     for line, original in zip(shown, marked, strict=True):
         device = _parse_device_line(line)
@@ -858,10 +866,11 @@ def _push_content(
 
 
 def _read_length_prefixed(sock: socket.socket, request: str) -> bytes:
-    length = _parse_hex4(_read_exact(sock, 4, request))
+    field = _read_exact(sock, 4, request)
+    length = _parse_hex4(field)
     if length is None:
         msg = "adb server sent an invalid length"
-        raise AdbError(msg, details={"request": request})
+        raise AdbError(msg, details={"request": request, "length": field.hex()})
     return _read_exact(sock, length, request)
 
 
@@ -1449,12 +1458,12 @@ class AdbClient:
             )
             if timeout is not None:
                 sock.settimeout(self._timeout)
+            # Requests are short, and each waits for its answer.
+            with contextlib.suppress(OSError):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         except BaseException:
             sock.close()
             raise
-        # Requests are short, and each waits for its answer.
-        with contextlib.suppress(OSError):
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         return sock
 
     def _connect(self, *, no_start: bool = False) -> _Socket:

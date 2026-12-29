@@ -13,8 +13,23 @@ from adbwire.pin import _PinMixin
 from adbwire.select import device_details, select_device
 
 from .fake_adb_server import OKAY, frame
+from .pin_device import (
+    DEVICE_CHANGED,
+    LISTING,
+    TRANSPORT,
+    BarePin,
+    Phone,
+    pinned,
+    read,
+    refused,
+    selected,
+    send,
+    unpinned,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from .fake_adb_server import FakeAdbServer
 
 SHOWN = "bad\ufffd"
@@ -34,7 +49,7 @@ def test_a_serial_that_is_not_exact_is_not_chosen(
     assert str(caught.value) == (
         f"device {SHOWN} cannot be chosen: its serial is not valid UTF-8, so a"
         " request by it could reach another device (AdbClient can reach it by its"
-        " transport_id)"
+        " transport_id, if it has one)"
     )
     assert caught.value.details == {
         "serial": SHOWN,
@@ -97,3 +112,68 @@ def test_the_client_reaches_it_by_its_transport_id(server: FakeAdbServer) -> Non
     answer = client.shell(found.serial, "id", transport_id=found.transport_id)
     assert answer == b"right\n"
     assert "host:transport-id:7" in server.requests
+
+
+# --- the pin ---
+
+NEW = TRANSPORT + 1
+
+
+@pytest.fixture
+def phone(fake_adb: FakeAdbServer) -> Phone:
+    return Phone(fake_adb)
+
+
+def only_looks_so(
+    monkeypatch: pytest.MonkeyPatch, device: BarePin, transport_id: int
+) -> None:
+    """From now on the serial listed with `transport_id` is not exact."""
+    listing = device._client.devices
+
+    def devices() -> list[DeviceInfo]:
+        return [
+            replace(d, serial_exact=d.transport_id != transport_id) for d in listing()
+        ]
+
+    monkeypatch.setattr(device._client, "devices", devices)
+
+
+def test_a_device_that_only_looks_the_same_is_not_pinned(
+    phone: Phone, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device = unpinned(phone)
+    only_looks_so(monkeypatch, device, TRANSPORT)
+    refused(device.pin_transport, DEVICE_CHANGED)
+    assert phone.asked == [LISTING]
+
+
+@pytest.mark.parametrize("request_of", [read, send])
+def test_a_device_that_only_looks_the_same_behind_the_number_ends_the_pin(
+    phone: Phone,
+    monkeypatch: pytest.MonkeyPatch,
+    request_of: Callable[[BarePin], str],
+) -> None:
+    device, _ = pinned(phone)
+    only_looks_so(monkeypatch, device, TRANSPORT)
+    refused(lambda: request_of(device), DEVICE_CHANGED)
+    assert set(phone.asked) == {LISTING}
+
+
+def test_the_pin_does_not_follow_a_device_that_only_looks_the_same(
+    phone: Phone, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device, _ = pinned(phone)
+    phone.listed((NEW, "device"))
+    only_looks_so(monkeypatch, device, NEW)
+    refused(lambda: read(device), DEVICE_CHANGED)
+    assert selected(NEW) not in phone.asked
+
+
+def test_a_device_that_only_looks_the_same_beside_it_changes_nothing(
+    phone: Phone, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device, _ = pinned(phone)
+    phone.listed((TRANSPORT, "device"), (NEW, "device"))
+    only_looks_so(monkeypatch, device, NEW)
+    assert send(device) == "ok\n"
+    assert selected(NEW) not in phone.asked

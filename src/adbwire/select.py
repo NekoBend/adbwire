@@ -129,7 +129,7 @@ def _exact(device: DeviceInfo) -> DeviceInfo:
     msg = (
         f"device {_shown(device.serial)} cannot be chosen: its serial is not valid"
         " UTF-8, so a request by it could reach another device (AdbClient can"
-        " reach it by its transport_id)"
+        " reach it by its transport_id, if it has one)"
     )
     raise DeviceNotFoundError(
         msg,
@@ -176,7 +176,8 @@ def select_device(
         TypeError: `serial` is not a string.
         DeviceNotFoundError: The requested device is absent, none is connected, or
             the serial of the only choice is not exact.
-        MultipleDevicesError: More than one usable device and none requested.
+        MultipleDevicesError: More than one device in the ``device`` state and none
+            requested; one whose serial is not exact counts too.
         DeviceUnauthorizedError: The only candidates wait for authorization.
         DeviceOfflineError: The only candidates are in another unusable state.
     """

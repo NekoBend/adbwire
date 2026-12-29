@@ -181,6 +181,10 @@ def test_a_computed_mark_is_named_where_it_stands(folder: Path) -> None:
         "try: pass\n    except OSError as _floor: pass",
         "@property\n    def _floor(self): pass",
         "class _floor: pass",
+        "async def _floor(): pass",
+        "vars(x)['_floor'] = ()",
+        "x.__dict__['_floor'] = ()",
+        "del vars(x)['_floor']",
         "match x:\n        case {'a': 1, **_floor}: pass",
     ],
 )
@@ -192,6 +196,12 @@ def test_every_write_of_a_name_is_found(folder: Path, line: str) -> None:
 def test_a_read_of_a_name_is_no_write(folder: Path) -> None:
     files = write(
         folder,
-        "def f(x):\n    x._floor: int\n    x._floor.y = 1\n    return x._floor\n",
+        """
+        def f(x, y):
+            x._floor: int
+            x._floor.y = 1
+            y[x._floor] = 1
+            return x._floor or vars(x)["_floor"]
+        """,
     )
     assert writes("_floor", files, folder) == set()

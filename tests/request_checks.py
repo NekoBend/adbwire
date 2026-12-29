@@ -77,8 +77,9 @@ class _OtherMixin:
 
 def writes(name: str, files: Iterable[Path], base: Path) -> set[tuple[str, str]]:
     """Every place in `files` that binds or deletes `name` (as an attribute, a
-    name or through setattr/delattr), as (file named from `base`, scope). A
-    function or class of that name is one too, a parameter is none."""
+    name, through setattr/delattr or as a key, as in ``vars(x)["name"] = 1``), as
+    (file named from `base`, scope). A function or class of that name is one
+    too, a parameter is none."""
     found = set()
     for file, scope, nodes in _scopes(files, base):
         # ``x._floor: int`` without a value stores nothing.
@@ -123,28 +124,34 @@ def _scopes(
 
 
 def _writes_name(node: ast.AST, name: str) -> bool:
-    if isinstance(node, ast.Attribute | ast.Name):
-        own = node.attr if isinstance(node, ast.Attribute) else node.id
-        return own == name and isinstance(node.ctx, ast.Store | ast.Del)
+    if isinstance(node, ast.Attribute | ast.Name | ast.Subscript):
+        return isinstance(node.ctx, ast.Store | ast.Del) and _own_name(node) == name
+    if isinstance(node, ast.Call):
+        return (
+            _own_name(node.func) in {"setattr", "delattr"}
+            and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value == name
+        )
     if isinstance(node, ast.alias):  # ``import a.b`` binds a
         return (node.asname or node.name.partition(".")[0]) == name
-    if isinstance(
-        node, _NAMED_SCOPES | ast.MatchAs | ast.MatchStar | ast.ExceptHandler
-    ):
-        return node.name == name
     if isinstance(node, ast.MatchMapping):
         return node.rest == name
-    if not isinstance(node, ast.Call):
-        return False
-    called = node.func.attr if isinstance(node.func, ast.Attribute) else node.func
-    if isinstance(called, ast.Name):
-        called = called.id
     return (
-        called in {"setattr", "delattr"}
-        and len(node.args) >= 2
-        and isinstance(node.args[1], ast.Constant)
-        and node.args[1].value == name
+        isinstance(
+            node, _NAMED_SCOPES | ast.MatchAs | ast.MatchStar | ast.ExceptHandler
+        )
+        and node.name == name
     )
+
+
+def _own_name(node: ast.expr) -> object:
+    """The last name in `node`: b in ``a.b``, "b" in ``a["b"]``."""
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant):
+        return node.slice.value
+    return node.id if isinstance(node, ast.Name) else None
 
 
 class _Text(str):

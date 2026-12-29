@@ -73,7 +73,7 @@ def test_keywords_behind_two_stars_are_never_read(folder: Path) -> None:
             x._shell("a", **{"read_only": True})
         def unknown(x, more):
             x._shell("a", **more)
-            x._shell("b", **more)
+            x._shell("b", **more, **more)
         def no_request(x, more):
             x.other("a", **more)
         """,
@@ -81,7 +81,7 @@ def test_keywords_behind_two_stars_are_never_read(folder: Path) -> None:
     assert read_only_sites(files, folder) == {}
     assert computed_marks(files, folder) == {
         ("a.py", "written_out", "**"): 1,
-        ("a.py", "unknown", "**"): 2,
+        ("a.py", "unknown", "**"): 3,
     }
 
 
@@ -177,6 +177,10 @@ def test_a_computed_mark_is_named_where_it_stands(folder: Path) -> None:
         "from y import z as _floor",
         "import _floor.z",
         "match x:\n        case [_floor, *_]: pass",
+        "match x:\n        case [*_floor]: pass",
+        "try: pass\n    except OSError as _floor: pass",
+        "@property\n    def _floor(self): pass",
+        "class _floor: pass",
         "match x:\n        case {'a': 1, **_floor}: pass",
     ],
 )

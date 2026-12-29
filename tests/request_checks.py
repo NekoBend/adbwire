@@ -78,7 +78,7 @@ class _OtherMixin:
 def writes(name: str, files: Iterable[Path], base: Path) -> set[tuple[str, str]]:
     """Every place in `files` that binds or deletes `name` (as an attribute, a
     name or through setattr/delattr), as (file named from `base`, scope). A
-    parameter, a function or a class of that name is none."""
+    function or class of that name is one too, a parameter is none."""
     found = set()
     for file, scope, nodes in _scopes(files, base):
         # ``x._floor: int`` without a value stores nothing.
@@ -128,7 +128,9 @@ def _writes_name(node: ast.AST, name: str) -> bool:
         return own == name and isinstance(node.ctx, ast.Store | ast.Del)
     if isinstance(node, ast.alias):  # ``import a.b`` binds a
         return (node.asname or node.name.partition(".")[0]) == name
-    if isinstance(node, ast.MatchAs | ast.MatchStar | ast.ExceptHandler):
+    if isinstance(
+        node, _NAMED_SCOPES | ast.MatchAs | ast.MatchStar | ast.ExceptHandler
+    ):
         return node.name == name
     if isinstance(node, ast.MatchMapping):
         return node.rest == name

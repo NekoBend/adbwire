@@ -85,6 +85,28 @@ def test_keywords_behind_two_stars_are_never_read(folder: Path) -> None:
     }
 
 
+def test_a_flag_that_is_no_bool_is_reported(folder: Path) -> None:
+    files = write(
+        folder,
+        """
+        def f(x):
+            x._shell("a", read_only=1)
+            x._call(g, changing=0)
+        """,
+    )
+    assert read_only_sites(files, folder) == {}
+    assert computed_marks(files, folder) == {
+        ("a.py", "f", "read_only"): 1,
+        ("a.py", "f", "changing"): 1,
+    }
+
+
+def test_a_source_may_begin_with_a_byte_order_mark(folder: Path) -> None:
+    path = folder / "a.py"
+    path.write_bytes(b"\xef\xbb\xbfx._floor = 1\n")
+    assert writes("_floor", [path], folder) == {("a.py", "<module>")}
+
+
 def test_methods_of_one_name_are_told_apart(folder: Path) -> None:
     files = write(
         folder,
@@ -151,6 +173,11 @@ def test_a_computed_mark_is_named_where_it_stands(folder: Path) -> None:
         "for x._floor in y: pass",
         "with y as x._floor: pass",
         "[x for x._floor in y]",
+        "builtins.setattr(x, '_floor', 1)",
+        "from y import z as _floor",
+        "import _floor.z",
+        "match x:\n        case [_floor, *_]: pass",
+        "match x:\n        case {'a': 1, **_floor}: pass",
     ],
 )
 def test_every_write_of_a_name_is_found(folder: Path, line: str) -> None:

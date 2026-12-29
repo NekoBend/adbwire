@@ -76,8 +76,9 @@ class _OtherMixin:
 
 
 def writes(name: str, files: Iterable[Path], base: Path) -> set[tuple[str, str]]:
-    """Every place in `files` that assigns or deletes `name` (as an attribute,
-    a name or through setattr/delattr), as (file named from `base`, scope)."""
+    """Every place in `files` that binds or deletes `name` (as an attribute, a
+    name or through setattr/delattr), as (file named from `base`, scope). A
+    parameter, a function or a class of that name is none."""
     found = set()
     for file, scope, nodes in _scopes(files, base):
         # ``x._floor: int`` without a value stores nothing.
@@ -99,11 +100,12 @@ def _scopes(
 
     A scope is named with those around it, such as ``Class.method``. A node is
     in one scope only: the decorators, defaults and bases of a class or function
-    are in the one around it, and a lambda has no scope of its own.
+    are in the one around it, and a lambda has no scope of its own. Definitions
+    of one name in one scope, such as a property and its setter, share the name.
     """
     for path in sorted(files):
         file = path.relative_to(base).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = ast.parse(path.read_bytes())
         waiting: list[tuple[str, list[ast.stmt]]] = [("", tree.body)]
         while waiting:
             scope, body = waiting.pop()
@@ -124,10 +126,19 @@ def _writes_name(node: ast.AST, name: str) -> bool:
     if isinstance(node, ast.Attribute | ast.Name):
         own = node.attr if isinstance(node, ast.Attribute) else node.id
         return own == name and isinstance(node.ctx, ast.Store | ast.Del)
+    if isinstance(node, ast.alias):  # ``import a.b`` binds a
+        return (node.asname or node.name.partition(".")[0]) == name
+    if isinstance(node, ast.MatchAs | ast.MatchStar | ast.ExceptHandler):
+        return node.name == name
+    if isinstance(node, ast.MatchMapping):
+        return node.rest == name
+    if not isinstance(node, ast.Call):
+        return False
+    called = node.func.attr if isinstance(node.func, ast.Attribute) else node.func
+    if isinstance(called, ast.Name):
+        called = called.id
     return (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id in {"setattr", "delattr"}
+        called in {"setattr", "delattr"}
         and len(node.args) >= 2
         and isinstance(node.args[1], ast.Constant)
         and node.args[1].value == name
@@ -196,13 +207,19 @@ def _requests(nodes: Iterable[ast.AST]) -> Iterator[ast.Call]:
             yield node
 
 
+def _literal(value: ast.expr) -> bool | None:
+    """True or False when `value` is written so; the pin also takes 1 or ""."""
+    if isinstance(value, ast.Constant) and isinstance(value.value, bool):
+        return value.value
+    return None
+
+
 def _marked(call: ast.Call) -> bool:
-    for keyword in call.keywords:
-        if keyword.arg == "read_only" and isinstance(keyword.value, ast.Constant):
-            return keyword.value.value is True
-        if keyword.arg == "changing" and isinstance(keyword.value, ast.Constant):
-            return keyword.value.value is False
-    return False
+    return any(
+        (keyword.arg == "read_only" and _literal(keyword.value) is True)
+        or (keyword.arg == "changing" and _literal(keyword.value) is False)
+        for keyword in call.keywords
+    )
 
 
 def read_only_sites(files: Iterable[Path], base: Path) -> dict[tuple[str, str], int]:
@@ -218,9 +235,10 @@ def read_only_sites(files: Iterable[Path], base: Path) -> dict[tuple[str, str], 
 def computed_marks(
     files: Iterable[Path], base: Path
 ) -> dict[tuple[str, str, str], int]:
-    """(file named from `base`, scope, keyword): how many requests have a
-    ``read_only`` or ``changing`` that is not a literal. The keyword is ``**``
-    for keywords behind two stars, which are never read."""
+    """(file named from `base`, scope, keyword): how many ``read_only`` and
+    ``changing`` arguments of requests are not written as True or False. Each
+    ``**`` in a request counts as the keyword ``**``: what is behind it is never
+    read."""
     return Counter(
         (file, scope, keyword.arg or "**")
         for file, scope, nodes in _scopes(files, base)
@@ -228,7 +246,6 @@ def computed_marks(
         for keyword in call.keywords
         if keyword.arg is None
         or (
-            keyword.arg in {"read_only", "changing"}
-            and not isinstance(keyword.value, ast.Constant)
+            keyword.arg in {"read_only", "changing"} and _literal(keyword.value) is None
         )
     )

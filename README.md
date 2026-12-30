@@ -5,13 +5,13 @@
 Talk to the adb server (Android Debug Bridge) from Python: list devices, run
 commands, push files.
 
-The model name of the connected device:
+With an adb server running, the model name of the connected device:
 
 ```python
-from adbwire.adb import AdbClient, find_adb, resolve_server_address
+from adbwire.adb import AdbClient, resolve_server_address
 from adbwire.select import select_device
 
-client = AdbClient(resolve_server_address(), adb_path=find_adb())
+client = AdbClient(resolve_server_address())
 device = select_device(client.devices())
 print(client.shell(device.serial, "getprop ro.product.model").decode())
 ```
@@ -37,8 +37,8 @@ pip install git+https://github.com/NekoBend/adbwire.git
 ```
 
 [uiprobe](https://github.com/NekoBend/uiprobe) and the tools built with it use
-adbwire. Until 2026-12-30 uiprobe contained a copy of it: do not install such a
-state of uiprobe beside adbwire, because both claim the same files.
+adbwire. Before its commit 00e347c of 2026-12-30 uiprobe contained a copy: do not
+install such a state beside adbwire, because both claim the same files.
 
 ## What it can do
 
@@ -58,9 +58,6 @@ adbwire has no command of its own.
 
 ## Examples
 
-The second and the third go on with `client` and `device` from the top of this
-page.
-
 List the devices, starting the adb server
 [if that is allowed](docs/connecting.md#starting-the-adb-server) and none runs:
 
@@ -71,14 +68,16 @@ for info in devices():
     print(info.serial, info.state, info.model)
 ```
 
-Push a file, replacing one that is there, then read it back:
+Push a file, replacing one that is there, then read it back (`client` and
+`device` as at the top):
 
 ```python
 client.push(device.serial, "/data/local/tmp/hello.txt", b"hello\n")
 print(client.exec_out(device.serial, "cat /data/local/tmp/hello.txt"))
 ```
 
-Tell one failure from another:
+Tell one failure from another, here with a serial that may be absent (`client` as
+at the top):
 
 ```python
 from adbwire.errors import AdbwireError

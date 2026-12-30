@@ -102,7 +102,7 @@ message.
 | Entry | Holds | Missing when |
 | --- | --- | --- |
 | `start_exit_status` | the exit status of adb | adb did not end, or its output was not read, before the time was over |
-| `start_output` | the first 200 characters that adb printed | adb printed nothing, or `start_output_limit` is 0 |
+| `start_output` | the first 200 characters that adb printed: its errors, then its output, without white space at the ends | nothing is left of that, or `start_output_limit` is 0 |
 
 `start_output_limit` of `AdbClient` changes the 200. The length is counted before
 unusual characters are escaped.

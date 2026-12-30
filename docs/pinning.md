@@ -1,9 +1,10 @@
 # Pinning a device object
 
-A pinned device object sends its requests to the device that it proved. When the
-adb server gives that device another number, a request can prove it again there;
-until then others are refused. Some replacements
-[cannot be noticed](#what-a-pin-cannot-notice).
+A pinned device object that is used for
+[one request at a time](#one-request-at-a-time) sends its requests to the
+transport number on which it last proved the device. When the adb server gives the
+device another number, a request can prove it again there; until then others are
+refused. Some replacements [cannot be noticed](#what-a-pin-cannot-notice).
 
 - [Device objects](#device-objects)
 - [What a pin does](#what-a-pin-does)
@@ -55,7 +56,7 @@ the transport then listed for the serial, so it can reach a replacement.
 
 | Request | What happens |
 | --- | --- |
-| a shell request marked read-only | may prove the device again |
+| a shell request marked read-only | may prove the device again, unless the tool sends it as a strict one |
 | a shell request not marked read-only | does not start the identity read; it is refused, usually with `details["reason"]` equal to `pin_not_proven` |
 | a change that a tool sends through the private `_call` with `strict=False` | the device is proven first, and the request is sent only after that |
 

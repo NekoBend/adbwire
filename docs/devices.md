@@ -1,0 +1,41 @@
+# Listing and choosing devices
+
+- [Choosing a device](#choosing-a-device)
+- [API level and emulator](#api-level-and-emulator)
+- [Serials that cannot be trusted](#serials-that-cannot-be-trusted)
+
+## Choosing a device
+
+`devices()` lists the devices that the adb server knows, in every state.
+`select_device()` takes from such a list:
+
+1. the serial that you pass, else
+2. the one named in `ANDROID_SERIAL` (empty counts as unset), else
+3. the only device that is ready.
+
+No ready device, or several with no serial requested, is an error.
+
+`devices()` [can start the adb server](connecting.md#starting-the-adb-server).
+`devices(start_server=False)` never does.
+
+## API level and emulator
+
+`device_details()` lists the devices too, and asks each ready one for its API
+level and whether it is an emulator. A value that could not be read is `None`; it
+does not fail the listing.
+
+## Serials that cannot be trusted
+
+**A serial that is not valid UTF-8** is shown with U+FFFD, and `serial_exact` of
+its `DeviceInfo` is `False`. A request by the shown text does not reach that
+device. It can reach another one whose real serial looks the same, for which
+`serial_exact` is `True`.
+
+- `select_device()` and device objects refuse such a device.
+- `device_details()` lists it without asking it anything.
+- With `AdbClient` you can still send to it: use its `transport_id` when it has
+  one. Without one, send it nothing.
+
+**A serial with a plain space or a line feed in it** cannot be told from the end
+of the serial or of its line. It is not read whole, and `serial_exact` does not
+show it. White space of other kinds is kept.

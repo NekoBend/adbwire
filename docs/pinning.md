@@ -105,22 +105,26 @@ Compare a field only when it was read both times:
 
 ### What a difference means
 
-Go through the rows from the top; the first one that fits counts.
+Go through the rows from the top; the first one that fits counts. `serialno`,
+`fingerprint` and `boot_id` are compared only when they were read both times,
+`emulator` always.
 
-| Of the fields read both times | It means |
-| --- | --- |
-| `serialno` differs | another device, also when `boot_id` is the same |
-| `fingerprint` differs | another build: another device, or the same one after an update |
-| all are the same, `boot_id` among them | the same boot of the same device, as far as these values can tell |
-| all are the same, but `boot_id` was not read both times | not decided |
-| only `boot_id` differs | another boot: the same device after a restart, **or another device** |
+| Row | What you see | It means |
+| --- | --- | --- |
+| 1 | `serialno` differs | another device, also when `boot_id` is the same |
+| 2 | `fingerprint` differs | not decided: another device, or the same one after an update |
+| 3 | `emulator` differs | not decided: `False` can be a missing value |
+| 4 | `boot_id` was not read both times | not decided |
+| 5 | `boot_id` is the same | the same boot of the same device, [as far as these values can tell](#what-a-pin-cannot-notice) |
+| 6 | `boot_id` differs | not decided: the same device after a restart, **or another device** |
 
-**The last two rows cannot be decided by these values.** Two emulators of one image
-can have the same `serialno` and `fingerprint`, and so can two physical devices that
-do not give their serial number. The same holds when only `emulator` differs, because
-`False` can be a missing value. Decide in your code what happens then, and tell your
-user.
+**Row 6 is the one to think about.** Two emulators can have the same `serialno` and
+`fingerprint`, and so can two physical devices that do not give their serial number.
+Decide in your code what happens then, and tell your user.
 
+- For emulators the name of the virtual device can help: `getprop
+  ro.boot.qemu.avd_name`, or `getprop ro.kernel.qemu.avd_name` on old images. Seen on
+  Android 7, 16 and 17; one of the two was filled.
 - `serialno` is what the device says of itself. It need not be the serial in the
   device list.
 - The answer is about the moment of the read. The device can change right after it.

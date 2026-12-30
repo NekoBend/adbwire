@@ -332,8 +332,9 @@ def parse_identity(raw: bytes) -> DeviceIdentity | None:
     ``""``. Bytes that are not UTF-8 become U+FFFD, and white space around a
     value is dropped, so two different values can become the same.
 
-    A pin is made only with a ``fingerprint``, and later wants every field the
-    same.
+    A pin is made only with a ``fingerprint``. It follows a device to another
+    number only when the boot id could be read at first and all four fields are
+    the same again.
     """
     return _parse_identity(raw.decode("utf-8", errors="replace"))
 

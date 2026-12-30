@@ -15,6 +15,7 @@ from adbwire.adb import (
     AdbClient,
     ServerAddress,
     find_adb,
+    parse_devices,
     parse_devices_l,
 )
 from adbwire.errors import AdbError
@@ -34,7 +35,7 @@ def listed(monkeypatch: pytest.MonkeyPatch, text: str) -> list[tuple[str, str, b
     client = AdbClient(DEFAULT_SERVER, start_server=False)
     monkeypatch.setattr(client, "_host_query", lambda _request: text.encode())
     devices = client.devices()
-    assert devices == parse_devices_l(text)
+    assert devices == parse_devices_l(text) == parse_devices(text.encode())
     return [(d.serial, d.state, d.serial_exact) for d in devices]
 
 

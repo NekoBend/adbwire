@@ -7,6 +7,11 @@ release may change the API.
 
 ## [Unreleased]
 
+### Added
+
+- `parse_devices`: the parser of the device list, for code that asks the adb server
+  in its own way ([devices.md](docs/devices.md#a-list-that-you-fetched-yourself)).
+
 ## [0.1.0a1] - 2026-12-31
 
 The first alpha. The pages under [docs](docs) state the rules and the limits.

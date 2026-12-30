@@ -2,6 +2,7 @@
 
 - [Choosing a device](#choosing-a-device)
 - [API level and emulator](#api-level-and-emulator)
+- [A list that you fetched yourself](#a-list-that-you-fetched-yourself)
 - [Serials that cannot be trusted](#serials-that-cannot-be-trusted)
 
 ## Choosing a device
@@ -24,6 +25,25 @@ No ready device, or several with no serial requested, is an error.
 level and whether it is an emulator. It does not ask one whose serial
 [is not exact](#serials-that-cannot-be-trusted). A value that was not asked for or
 could not be read is `None`; it does not fail the listing.
+
+## A list that you fetched yourself
+
+`parse_devices()` reads the answer of the adb server to `host:devices-l`, for code
+that talks to the server in its own way, for example with asyncio. It opens no
+connection. `select_device()` takes its result.
+
+```python
+from adbwire.adb import parse_devices
+
+raw = b"emulator-5554          device product:sdk model:Pixel transport_id:1\n"
+for info in parse_devices(raw):
+    print(info.serial, info.state, info.serial_exact)
+```
+
+- Pass the bytes as they came, without the status and the length before them.
+- Every device is listed, also one that `select_device()` refuses.
+- `parse_devices_l()` takes text instead. A text no longer shows whether a serial
+  [was exact](#serials-that-cannot-be-trusted).
 
 ## Serials that cannot be trusted
 

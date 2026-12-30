@@ -588,14 +588,23 @@ def parse_devices_l(text: str) -> list[DeviceInfo]:
     are skipped, and the next one ends it; it keeps white space of other kinds.
     The serial of a device without one is the literal ``(no serial number)``.
     `serial_exact` is always True here: a text no longer shows what the server
-    sent.
+    sent. `parse_devices` takes the bytes and shows it.
     """
     devices = (_parse_device_line(line) for line in text.split("\n"))
     return [device for device in devices if device is not None]
 
 
-def _parse_devices(raw: bytes) -> list[DeviceInfo]:
-    """`parse_devices_l` for what the server sent, which need not be UTF-8."""
+def parse_devices(raw: bytes) -> list[DeviceInfo]:
+    """Parse the answer of the adb server to ``host:devices-l``, as bytes.
+
+    `AdbClient.devices` uses it. It opens no connection, so code that asks the
+    server in its own way can use it too. `raw` is the answer without its status
+    and length. The rules are those of `parse_devices_l`; besides, `serial_exact`
+    is False for a serial that is not valid UTF-8.
+
+    Every device is listed, also one that cannot be chosen (see
+    `adbwire.select.select_device`) or whose serial is too long for a request.
+    """
     # Bytes that are not UTF-8 end no line in either reading, so the lines of
     # the two match.
     shown = raw.decode("utf-8", "replace").split("\n")
@@ -1190,7 +1199,7 @@ class AdbClient:
 
     def devices(self) -> list[DeviceInfo]:
         """List the devices the server knows (``host:devices-l``)."""
-        return _parse_devices(self._host_query("host:devices-l"))
+        return parse_devices(self._host_query("host:devices-l"))
 
     def shell(
         self,

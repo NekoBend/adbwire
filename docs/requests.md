@@ -2,6 +2,7 @@
 
 - [What adbwire sends on its own](#what-adbwire-sends-on-its-own)
 - [Time limits](#time-limits)
+- [The rights of a pushed file](#the-rights-of-a-pushed-file)
 - [Errors](#errors)
 - [What is checked before a request](#what-is-checked-before-a-request)
 
@@ -41,9 +42,20 @@ identity over 64 KiB counts as unreadable.
 The start of the adb server has
 [limits of its own](connecting.md#how-long-it-can-take).
 
+## The rights of a pushed file
+
+`push` asks for a file that only its owner can read and write (`mode`, 600 by
+default). **The device decides, and can give more:** an Android 16 emulator gave the
+owner's rights to everybody (666).
+
+- Put no secret into a pushed file.
+- If you need 600, run `chmod 600` on the file after the push. Until then others
+  can open it.
+
 ## Errors
 
-Failures passed to the caller raise a subclass of `adbwire.errors.AdbwireError`.
+A failure of the adb server or of a device raises a subclass of
+`adbwire.errors.AdbwireError`.
 Its `code` is a fixed string to test for:
 
 | `code` | Class |
@@ -60,8 +72,8 @@ These wrong values are not an `AdbwireError`:
 
 - A malformed address, or an `adb` argument that names no usable file, is a
   `ValueError`.
-- When adbwire read the value from an environment variable, the error is
-  `AdbVariableError`: a `ValueError` with the variable's name in `variable`.
+- When adbwire read such an address or adb from an environment variable, the error
+  is `AdbVariableError`: a `ValueError` with the variable's name in `variable`.
 - A wrong type is a `TypeError` where the next section says so.
 
 ## What is checked before a request

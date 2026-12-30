@@ -1286,11 +1286,15 @@ class AdbClient:
     ) -> None:
         """Write `data` to the file `remote_path` on the device (``sync:`` SEND).
 
-        `mode` is the file's full mode (type and permissions); the default is
-        a regular file only its owner can read and write. An existing file is
-        replaced by the device's own sync service. `transport_id` and
-        `_before_send` are as for `shell`; `_before_send` runs right before
-        the sync service is requested.
+        `mode` is the file's full mode (type and permissions) that the device
+        is asked for; the default is a regular file only its owner can read
+        and write. The device can give more: one with Android 16 gave the
+        owner's rights to everybody. So push no secret, and run ``chmod`` when
+        the permissions matter.
+
+        An existing file is replaced by the device's own sync service.
+        `transport_id` and `_before_send` are as for `shell`; `_before_send`
+        runs right before the sync service is requested.
 
         Raises:
             AdbError: The device refused the file (``details["message"]`` is

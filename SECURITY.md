@@ -4,13 +4,13 @@
 
 Report a suspected vulnerability privately through GitHub: on the repository's **Security** tab, choose **Report a vulnerability**. This is the only channel for reports; there is no email address. Please do not open a public issue for a vulnerability. When you are not sure whether something is a security problem, report it privately anyway.
 
-Please include the adbwire commit you ran (the version number does not identify a snapshot), your operating system and Python version, your Platform-Tools version (`adb version`) and the Android version or API level of the device.
+Please include the adbwire version or commit you ran, your operating system and Python version, your Platform-Tools version (`adb version`) and the Android version or API level of the device.
 
 What a device or the adb server prints can hold personal data. Leave such data out of a report, or replace it with made-up text.
 
 ## Supported versions
 
-adbwire is alpha software, and no version is tagged yet. Only the latest commit on the `main` branch is supported.
+adbwire is alpha software. Only the latest commit on the `main` branch is supported; a tagged alpha gets no fixes of its own.
 
 ## What counts as a vulnerability
 

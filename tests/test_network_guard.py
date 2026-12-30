@@ -466,6 +466,26 @@ def test_posix_spawn_is_blocked():
         posix_call(os, "posix_spawn")("/bin/true", ["/bin/true"], {})
 
 
+def test_no_event_is_missing_from_the_second_hook():
+    # Written out once more: an event taken out above is not missed otherwise.
+    assert {
+        "os.exec",
+        "os.fork",
+        "os.forkpty",
+        "os.posix_spawn",
+        "os.spawn",
+        "os.system",
+        "socket.connect",
+        "socket.getaddrinfo",
+        "socket.gethostbyaddr",
+        "socket.gethostbyname",
+        "socket.getnameinfo",
+        "socket.sendmsg",
+        "socket.sendto",
+        "subprocess.Popen",
+    } == _REAL_EVENTS
+
+
 @pytest.mark.parametrize("event", sorted(_REAL_EVENTS))
 def test_a_call_that_the_guard_lets_through_ends_here(monkeypatch, event):
     monkeypatch.setattr(_STATE, "connections", None)  # the guard does nothing now

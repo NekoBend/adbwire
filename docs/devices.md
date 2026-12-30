@@ -40,10 +40,14 @@ for info in parse_devices(raw):
     print(info.serial, info.state, info.serial_exact)
 ```
 
-- Pass the bytes as they came, without the status and the length before them.
-- Every device is listed, also one that `select_device()` refuses.
-- `serial_exact` says only whether the serial was valid UTF-8. Check yourself whether
-  you can send it: it can hold a NUL or a carriage return, or be too long.
+- Pass only the list of a successful answer: the bytes after the status `OKAY` and
+  the length. The text of a `FAIL` would be read as a device.
+- A line without a serial and a state is skipped. An empty answer gives an empty list.
+- A device without a serial has the text `(no serial number)` as its serial, with
+  `serial_exact` true. No request by that text reaches it.
+- `serial_exact` says only whether the serial was valid UTF-8. A device is listed also
+  when its serial is too long for a request or holds control characters, and when
+  `select_device()` refuses it.
 - `parse_devices_l()` takes text instead. A text no longer shows whether a serial
   [was exact](#serials-that-cannot-be-trusted).
 

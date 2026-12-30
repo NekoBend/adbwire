@@ -49,6 +49,7 @@ __all__ = [
     "ServerAddress",
     "adb_variables",
     "find_adb",
+    "parse_devices",
     "parse_devices_l",
     "quote_args",
     "resolve_server_address",
@@ -598,13 +599,14 @@ def parse_devices(raw: bytes) -> list[DeviceInfo]:
     """Parse the answer of the adb server to ``host:devices-l``, as bytes.
 
     `AdbClient.devices` uses it. It opens no connection, so code that asks the
-    server in its own way can use it too. `raw` is the answer without its status
-    and length. The rules are those of `parse_devices_l`; besides, `serial_exact`
-    is False for a serial that is not valid UTF-8.
+    server in its own way can use it too. `raw` is what follows the status OKAY
+    and the length; the text of a FAIL is no list and must not come here.
 
-    A device is listed also when `adbwire.select.select_device` refuses it, or
-    when its serial cannot go into a request: a serial with a NUL or a carriage
-    return in it, or one that is too long, is listed with `serial_exact` True.
+    The rules are those of `parse_devices_l`: a line without a serial and a state
+    is skipped, and an empty answer gives an empty list. Besides, `serial_exact`
+    is False for a serial that is not valid UTF-8. It says nothing else: a serial
+    is not checked for its length or for control characters, and a device is
+    listed also when `adbwire.select.select_device` refuses it.
     """
     # Bytes that are not UTF-8 end no line in either reading, so the lines of
     # the two match.

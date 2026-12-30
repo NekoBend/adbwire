@@ -52,10 +52,33 @@ def test_unusual_white_space_belongs_to_the_serial(
     ]
 
 
-@pytest.mark.parametrize("serial", ["a\0b", "a\rb", "x" * 70_000])
-def test_a_serial_that_cannot_be_sent_is_listed_as_exact(serial: str) -> None:
+# The last one fits into an answer, but not into a request with it.
+@pytest.mark.parametrize("serial", ["a\0b", "a\rb", "x" * 65_521])
+def test_a_serial_is_listed_without_a_check_of_its_length_or_characters(
+    serial: str,
+) -> None:
     (found,) = parse_devices(f"{serial} device\n".encode())
     assert (found.serial, found.state, found.serial_exact) == (serial, "device", True)
+
+
+@pytest.mark.parametrize(
+    ("raw", "found"),
+    [
+        (b"", []),
+        (b"\n\n", []),
+        (b"only-a-serial\n", []),
+        (b"(no serial number)  device\n", [("(no serial number)", "device", True)]),
+    ],
+)
+def test_what_an_answer_without_ordinary_entries_gives(
+    raw: bytes, found: list[tuple[str, str, bool]]
+) -> None:
+    listed = [(d.serial, d.state, d.serial_exact) for d in parse_devices(raw)]
+    assert listed == found
+
+
+def test_every_parser_is_exported() -> None:
+    assert {"parse_devices", "parse_devices_l"} <= set(adb.__all__)
 
 
 @pytest.mark.parametrize(

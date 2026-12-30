@@ -44,7 +44,7 @@ for info in parse_devices(raw):
   the length. The text of a `FAIL` would be read as a device.
 - A line without a serial and a state is skipped. An empty answer gives an empty list.
 - A device without a serial has the text `(no serial number)` as its serial, with
-  `serial_exact` true. No request by that text reaches it.
+  `serial_exact` true. Send no request by that text.
 - `serial_exact` says only whether the serial was valid UTF-8. A device is listed also
   when its serial is too long for a request or holds control characters, and when
   `select_device()` refuses it.

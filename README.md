@@ -5,7 +5,8 @@
 Talk to the adb server (Android Debug Bridge) from Python: list devices, run
 commands, push files.
 
-With an adb server running and one device ready, the model name of that device:
+With an adb server running, one device ready and `ANDROID_SERIAL` not set, the
+model name of that device:
 
 ```python
 from adbwire.adb import AdbClient, resolve_server_address
@@ -97,11 +98,12 @@ except AdbwireError as error:
   files stand where it [looks](docs/connecting.md#how-adb-is-found). On Windows
   that search can contact a network folder.
 - **A timeout is not a limit for a whole command.** For `shell`, `exec_out` and
-  `push` it is the longest silence ([time limits](docs/requests.md#time-limits)).
+  `push` it is the longest silence while an answer is read ([time limits](docs/requests.md#time-limits)).
 - **Not every wrong argument is refused.** Pass the documented types and ranges
   ([what is checked](docs/requests.md#what-is-checked-before-a-request)).
-- **Requests go by serial**, also to another device that has taken over that
-  serial. A [pin](docs/pinning.md) guards against most such cases.
+- **By default requests go by serial**, also to another device that has taken over
+  that serial. A [pin](docs/pinning.md) goes by the transport number and notices
+  some replacements, not all.
 - **Use a pinned device object for one request at a time.** Even then some
   replacements of a device go unnoticed
   ([the limits](docs/pinning.md#what-a-pin-cannot-notice)).

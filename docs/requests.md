@@ -32,6 +32,9 @@ It opens one TCP connection to the adb server for each request:
 | `open_exec` | the time for one line |
 | what adbwire reads for itself: the server's version, the device list, the properties for `device_details()`, the identity of a device | the whole answer, by the client's timeout |
 
+A `push` has to send its whole content within the client's timeout, also when the
+data keeps moving. For a large file give `AdbClient` a longer `timeout`.
+
 The client's timeout is 10 seconds unless you choose another. A property or an
 identity over 64 KiB counts as unreadable.
 

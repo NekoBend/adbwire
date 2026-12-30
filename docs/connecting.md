@@ -109,8 +109,9 @@ unusual characters are escaped.
 
 ## How adb is found
 
-adb is looked for only when the server may be started, or when the argument is
-given. The order:
+`devices()`, `device_details()` and device objects look for adb only when the
+server may be started, or when the argument is given. Calling `find_adb()` always
+looks. The order:
 
 1. the `adb` argument
 2. the calling tool's own variable, when the tool names one

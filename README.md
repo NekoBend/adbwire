@@ -5,7 +5,7 @@
 Talk to the adb server (Android Debug Bridge) from Python: list devices, run
 commands, push files.
 
-With an adb server running, the model name of the connected device:
+With an adb server running and one device ready, the model name of that device:
 
 ```python
 from adbwire.adb import AdbClient, resolve_server_address
@@ -72,8 +72,8 @@ Push a file, replacing one that is there, then read it back (`client` and
 `device` as at the top):
 
 ```python
-client.push(device.serial, "/data/local/tmp/hello.txt", b"hello\n")
-print(client.exec_out(device.serial, "cat /data/local/tmp/hello.txt"))
+client.push(device.serial, "/data/local/tmp/adbwire-example.txt", b"hello\n")
+print(client.exec_out(device.serial, "cat /data/local/tmp/adbwire-example.txt"))
 ```
 
 Tell one failure from another, here with a serial that may be absent (`client` as
@@ -100,6 +100,8 @@ except AdbwireError as error:
   `push` it is the longest silence ([time limits](docs/requests.md#time-limits)).
 - **Not every wrong argument is refused.** Pass the documented types and ranges
   ([what is checked](docs/requests.md#what-is-checked-before-a-request)).
+- **Requests go by serial**, also to another device that has taken over that
+  serial. A [pin](docs/pinning.md) guards against most such cases.
 - **Use a pinned device object for one request at a time.** Even then some
   replacements of a device go unnoticed
   ([the limits](docs/pinning.md#what-a-pin-cannot-notice)).

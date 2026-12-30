@@ -56,7 +56,7 @@ the transport then listed for the serial, so it can reach a replacement.
 
 | Request | What happens |
 | --- | --- |
-| a shell request marked read-only | may prove the device again, unless the tool sends it as a strict one |
+| a shell request marked read-only | may prove the device again, unless it is strict: the tool sends it so, or the command starts like one that changes the device |
 | a shell request not marked read-only | does not start the identity read; it is refused, usually with `details["reason"]` equal to `pin_not_proven` |
 | a change that a tool sends through the private `_call` with `strict=False` | the device is proven first, and the request is sent only after that |
 

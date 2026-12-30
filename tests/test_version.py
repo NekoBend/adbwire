@@ -47,7 +47,13 @@ def test_the_lock_file_has_the_version():
 def test_the_changelog_and_the_install_command_name_a_release():
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    newest = re.findall(r"^## \[(\d[^\]]*)\]", changelog, flags=re.MULTILINE)[0]
-    assert re.findall(r"adbwire@v([0-9A-Za-z.]+)", readme) == [newest]
+    releases = re.findall(r"^## \[(\d[^\]]*)\]", changelog, flags=re.MULTILINE)
+    assert releases, "the changelog has no release"
+    newest = releases[0]
+    assert ".dev" not in newest
+    # Up to the quote: a longer name of a tag is another tag.
+    assert re.findall(r'adbwire@v([^"]+)"', readme) == [newest]
+    assert f"Without `@v{newest}`" in readme
+    assert f"[{newest}]: https://github.com/NekoBend/adbwire/releases/tag/" in changelog
     if ".dev" not in adbwire.__version__:
         assert newest == adbwire.__version__

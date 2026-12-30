@@ -14,6 +14,7 @@ from adbwire.adb import (
     AdbClient,
     DeviceInfo,
     ServerAddress,
+    parse_devices,
     parse_devices_l,
 )
 
@@ -24,7 +25,9 @@ if TYPE_CHECKING:
 def listed(monkeypatch: pytest.MonkeyPatch, raw: bytes) -> list[DeviceInfo]:
     client = AdbClient(DEFAULT_SERVER, start_server=False)
     monkeypatch.setattr(client, "_host_query", lambda _request: raw)
-    return client.devices()
+    found = client.devices()
+    assert parse_devices(raw) == found  # the same without a client
+    return found
 
 
 def test_a_serial_that_is_not_utf8_is_marked(monkeypatch: pytest.MonkeyPatch) -> None:

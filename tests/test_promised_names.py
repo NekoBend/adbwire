@@ -34,6 +34,7 @@ SOURCE = (
     "adbwire.adb.ExecStream",
     "adbwire.adb.STREAM_RESET",
     "adbwire.adb.ascii_int",
+    "adbwire.adb.parse_devices",
     "adbwire.adb.quote_args",
     "adbwire.errors.AdbError",
     "adbwire.errors.AdbServerUnavailableError",

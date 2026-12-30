@@ -9,6 +9,8 @@ release may change the API.
 
 ### Added
 
+- `parse_devices`: the parser of the device list, for code that asks the adb server
+  in its own way ([devices.md](docs/devices.md#a-list-that-you-fetched-yourself)).
 - `parse_identity`: reads what `IDENTITY_COMMAND` printed, for code that compares a
   device before and after a reconnect
   ([pinning.md](docs/pinning.md#comparing-devices-yourself)).

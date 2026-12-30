@@ -70,6 +70,7 @@ SOURCE = (
     "adbwire.select._parse_identity",
     "adbwire.select.device_details",
     "adbwire.select.devices",
+    "adbwire.select.parse_identity",
     "adbwire.select.select_device",
     "adbwire.state._DeviceState",
 )

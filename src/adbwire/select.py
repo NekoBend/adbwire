@@ -39,6 +39,9 @@ READY_STATE: Final = "device"
 OFFLINE_STATE: Final = "offline"
 
 
+# The shell command whose output `parse_identity` reads. It only reads, and needs
+# nothing but a shell with `getprop` and `cat`, as every Android device has.
+#
 # The boot id is a random UUID the kernel makes at every boot, so it tells two
 # emulators of one image (same serial number and build) apart, and one
 # emulator before and after a restart. ``echo "$(cat ...)"`` prints exactly one
@@ -81,11 +84,17 @@ def _dispatch(send_by: object, epoch: object) -> _Dispatch | None:
 
 
 class DeviceIdentity(NamedTuple):
-    """What `Device.identity` read: emulator or not, serial number, build and
-    boot id.
+    """What `IDENTITY_COMMAND` read from a device: emulator or not, serial
+    number, build and boot id.
 
     ``boot_id`` is the kernel's random boot id (a lowercase UUID), or ``""``
-    when it could not be read.
+    when it could not be read. It is another one after every restart, and a
+    system update changes ``fingerprint``; the other two stay. ``serialno`` and
+    ``fingerprint`` are ``""`` when the device does not give them.
+
+    Two emulators of one image differ in the boot id alone. So a changed boot id
+    with the rest the same is a restarted device or another emulator, and
+    nothing here tells which.
     """
 
     emulator: bool
@@ -314,8 +323,18 @@ def device_details(
     return details
 
 
+def parse_identity(raw: bytes) -> DeviceIdentity | None:
+    """Read the output of `IDENTITY_COMMAND`; None unless it has four lines.
+
+    It asks no device, so code that runs the command in its own way can use it
+    too. An identity without a ``fingerprint`` tells no device apart: a pin takes
+    it for one that could not be read.
+    """
+    return _parse_identity(raw.decode("utf-8", errors="replace"))
+
+
 def _parse_identity(text: str) -> DeviceIdentity | None:
-    """Read the answer to `IDENTITY_COMMAND`; None unless it has four lines."""
+    """`parse_identity` for an output that is text already."""
     # At most one part more than wanted: what follows is not split.
     lines = text.split("\n", len(DeviceIdentity._fields))
     if lines and lines[-1] == "":

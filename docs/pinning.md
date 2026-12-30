@@ -11,6 +11,7 @@ refused. Some replacements [cannot be noticed](#what-a-pin-cannot-notice).
 - [One request at a time](#one-request-at-a-time)
 - [After a failure](#after-a-failure)
 - [What a pin cannot notice](#what-a-pin-cannot-notice)
+- [Comparing devices yourself](#comparing-devices-yourself)
 
 ## Device objects
 
@@ -70,3 +71,34 @@ prove it by. The object then refuses every later request.
 - **The same serial and number:** a device that took over both goes unnoticed as
   long as no request failed and no check found the number missing or offline.
 - **The last instant:** a swap between the check and the request goes unnoticed.
+
+## Comparing devices yourself
+
+Code without a device object can read the identity itself, for example to learn
+after a reconnect whether the serial still means the same device. The names are in
+`adbwire.select`:
+
+| Name | What it is |
+| --- | --- |
+| `IDENTITY_COMMAND` | a shell command that only reads |
+| `parse_identity(raw)` | its output, as bytes, turned into a `DeviceIdentity`; `None` when it is not complete |
+| `DeviceIdentity` | `emulator`, `serialno`, `fingerprint`, `boot_id` |
+
+```python
+from adbwire.select import IDENTITY_COMMAND, parse_identity
+
+before = parse_identity(client.shell(serial, IDENTITY_COMMAND))
+```
+
+What a difference means:
+
+| Changed | It is |
+| --- | --- |
+| nothing, and the boot id is not empty | the same device, not restarted, or one that gives the same values |
+| `boot_id` alone | the same device after a restart, **or another emulator of the same image** |
+| `fingerprint` | another device, or the same one after a system update |
+| `serialno` or `emulator` | another device |
+
+- A value that could not be read is empty. Two empty values prove nothing: do not
+  compare identities without a `fingerprint`.
+- The answer is about the moment of the read. The device can change right after it.

@@ -11,7 +11,13 @@ from adbwire import adb
 from adbwire.adb import MAX_SHORT_OUTPUT_BYTES, AdbClient, ServerAddress
 from adbwire.errors import AdbError, DeviceNotFoundError, InputFailedError
 from adbwire.failure import _escaped_line, _input_failure
-from adbwire.select import IDENTITY_COMMAND, _parse_identity, device_details
+from adbwire.select import (
+    IDENTITY_COMMAND,
+    DeviceIdentity,
+    _parse_identity,
+    device_details,
+    parse_identity,
+)
 
 from .pin_device import SERIAL, BarePin, Phone, pinned, read, send
 
@@ -171,3 +177,29 @@ def test_other_commands_keep_the_large_limit(fake_adb: FakeAdbServer) -> None:
     with pytest.raises(AdbError, match="larger than 100 bytes") as caught:
         client.shell(SERIAL, "cat file", _max_output=100)
     assert not isinstance(caught.value, DeviceNotFoundError)
+
+
+BOOT = "12345678-1234-1234-1234-123456789abc"
+
+
+@pytest.mark.parametrize(
+    ("raw", "found"),
+    [
+        (f"1\nEMU\nfp/x\n{BOOT}\n", DeviceIdentity(True, "EMU", "fp/x", BOOT)),  # noqa: FBT003
+        (f"\r\nR5\r\nfp\r\n{BOOT}\r\n", DeviceIdentity(False, "R5", "fp", BOOT)),  # noqa: FBT003
+        ("\nR5\nfp\n\n", DeviceIdentity(False, "R5", "fp", "")),  # noqa: FBT003
+        ("\nR5\nfp\nnot a boot id\n", DeviceIdentity(False, "R5", "fp", "")),  # noqa: FBT003
+        ("\n\n\n\n", DeviceIdentity(False, "", "", "")),  # noqa: FBT003
+        ("", None),
+        ("1\nEMU\nfp\n", None),
+    ],
+)
+def test_the_public_parser_reads_the_bytes_of_the_command(
+    raw: str, found: DeviceIdentity | None
+) -> None:
+    assert parse_identity(raw.encode()) == found == _parse_identity(raw)
+
+
+def test_bytes_that_are_not_utf8_are_no_error_in_an_identity() -> None:
+    found = parse_identity(b"\nR\xff\nfp\n\n")
+    assert found == DeviceIdentity(False, "R\ufffd", "fp", "")  # noqa: FBT003

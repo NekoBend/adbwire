@@ -7,6 +7,12 @@ release may change the API.
 
 ## [Unreleased]
 
+### Added
+
+- `parse_identity`: reads what `IDENTITY_COMMAND` printed, for code that wants to
+  know whether it still talks to the same device
+  ([pinning.md](docs/pinning.md#comparing-devices-yourself)).
+
 ## [0.1.0a1] - 2026-12-31
 
 The first alpha. The pages under [docs](docs) state the rules and the limits.

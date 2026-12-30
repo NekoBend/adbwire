@@ -26,18 +26,18 @@ print(client.shell(device.serial, "getprop ro.product.model").decode())
 The time is the median of 40 starts on one Linux machine with Python 3.14, late
 in 2026.
 
-**Status: alpha.** The API may change in any later version. This page
-describes version 0.1.0a2.dev0, a development snapshot after the first alpha.
+**Status: alpha.** The API may change in any later version. This is
+version 0.1.0a2.
 
 ## Installation
 
-adbwire is not published on PyPI. Install the first alpha from GitHub (git is needed):
+adbwire is not published on PyPI. Install the latest alpha from GitHub (git is needed):
 
 ```sh
-pip install "git+https://github.com/NekoBend/adbwire.git@v0.1.0a1"
+pip install "git+https://github.com/NekoBend/adbwire.git@v0.1.0a2"
 ```
 
-Without `@v0.1.0a1` you get the newest state instead.
+Without `@v0.1.0a2` you get the newest state instead.
 
 [uiprobe](https://github.com/NekoBend/uiprobe) and the tools built with it use
 adbwire. Before its commit 00e347c of 2026-12-30 uiprobe contained a copy: do not

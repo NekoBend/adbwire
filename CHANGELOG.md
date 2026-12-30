@@ -7,6 +7,11 @@ release may change the API.
 
 ## [Unreleased]
 
+## [0.1.0a2] - 2026-12-31
+
+Two parsers for code that talks to the adb server in its own way. Nothing that
+existed before changes.
+
 ### Added
 
 - `parse_devices`: the parser of the device list, for code that asks the adb server
@@ -48,5 +53,6 @@ The first alpha. The pages under [docs](docs) state the rules and the limits.
 - A device can give a pushed file more rights than asked for
   ([details](docs/requests.md#the-rights-of-a-pushed-file)).
 
-[Unreleased]: https://github.com/NekoBend/adbwire/compare/v0.1.0a1...main
+[Unreleased]: https://github.com/NekoBend/adbwire/compare/v0.1.0a2...main
+[0.1.0a2]: https://github.com/NekoBend/adbwire/releases/tag/v0.1.0a2
 [0.1.0a1]: https://github.com/NekoBend/adbwire/releases/tag/v0.1.0a1

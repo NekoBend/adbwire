@@ -8,15 +8,16 @@ commands, push files.
 The model name of the connected device:
 
 ```python
-from adbwire.adb import AdbClient, resolve_server_address
+from adbwire.adb import AdbClient, find_adb, resolve_server_address
 from adbwire.select import select_device
 
-client = AdbClient(resolve_server_address())
+client = AdbClient(resolve_server_address(), adb_path=find_adb())
 device = select_device(client.devices())
 print(client.shell(device.serial, "getprop ro.product.model").decode())
 ```
 
-- **Light:** only the Python standard library. The import took about 20 ms.
+- **Light:** only the Python standard library. The two imports above took about
+  20 ms.
 - **Direct:** it speaks the adb server's protocol, one TCP connection per
   request, and runs the `adb` program only to start the server.
 - **Quiet:** it never taps, swipes, presses keys or types text by itself.
@@ -36,8 +37,8 @@ pip install git+https://github.com/NekoBend/adbwire.git
 ```
 
 [uiprobe](https://github.com/NekoBend/uiprobe) and the tools built with it use
-adbwire. Older versions of uiprobe contain a copy of it: do not install one of
-those and adbwire into one environment, because they claim the same files.
+adbwire. Until 2026-12-30 uiprobe contained a copy of it: do not install such a
+state of uiprobe beside adbwire, because both claim the same files.
 
 ## What it can do
 
@@ -57,6 +58,9 @@ adbwire has no command of its own.
 
 ## Examples
 
+The second and the third go on with `client` and `device` from the top of this
+page.
+
 List the devices, starting the adb server
 [if that is allowed](docs/connecting.md#starting-the-adb-server) and none runs:
 
@@ -67,7 +71,7 @@ for info in devices():
     print(info.serial, info.state, info.model)
 ```
 
-Push a file, then read it back:
+Push a file, replacing one that is there, then read it back:
 
 ```python
 client.push(device.serial, "/data/local/tmp/hello.txt", b"hello\n")
@@ -108,8 +112,8 @@ except AdbwireError as error:
 
 ## Requirements
 
-- Python 3.12 or newer, and no other Python package. Tested on Linux and Windows
-  with Python 3.12, 3.13 and 3.14, not on macOS.
+- Python 3.12 or newer, and no other Python package. CI tests Linux and
+  Windows with Python 3.12, 3.13 and 3.14, not macOS.
 - An adb server that sees a device or an emulator.
 - `adb` from the Android SDK Platform-Tools, only to start that server.
 

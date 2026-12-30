@@ -1,7 +1,9 @@
 # Pinning a device object
 
-A pinned device object keeps its requests on the device that it proved, also when
-the adb server gives that device another number.
+A pinned device object sends its requests to the device that it proved. When the
+adb server gives that device another number, a request can prove it again there;
+until then others are refused. Some replacements
+[cannot be noticed](#what-a-pin-cannot-notice).
 
 - [Device objects](#device-objects)
 - [What a pin does](#what-a-pin-does)

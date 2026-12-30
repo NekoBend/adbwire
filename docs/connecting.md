@@ -21,6 +21,8 @@ the address:
 - An empty variable counts as unset.
 - When `ADB_SERVER_SOCKET` is used, the two other variables are not read, so a
   malformed one among them is ignored.
+- `ANDROID_ADB_SERVER_ADDRESS` holds the host alone, an IPv6 address in brackets
+  here too: `[::1]`.
 - Of the two variables in row 3, a missing or empty one takes its default,
   `127.0.0.1` or `5037`. A malformed port raises `AdbVariableError` even when
   the host is valid.
@@ -74,14 +76,16 @@ created comes before that, so it can start the server, also with `pin=True`.
 
 ### How long it can take
 
+Without `start_timeout`:
+
 | `adb start-server` | What adbwire does |
 | --- | --- |
 | ends with 0 | looks for the server for 5 more seconds; a single look can take the client's timeout |
 | ends with another status | looks once more |
 | does not end within 30 seconds | does not look again |
 
-- `start_timeout` of `AdbClient`, more than 0 and at most 3600 seconds, sets one
-  limit for adb and the looks together.
+- `start_timeout` of `AdbClient`, more than 0 and at most 3600 seconds, takes the
+  place of the 30 and the 5 seconds: one limit for adb and the looks together.
 - Creating and stopping the process of adb can take longer than that limit, and
   leaves less time for the looks.
 - When a process that adb left behind keeps the output open until the time is
@@ -98,7 +102,7 @@ message.
 | Entry | Holds | Missing when |
 | --- | --- | --- |
 | `start_exit_status` | the exit status of adb | adb did not end, or its output was not read, before the time was over |
-| `start_output` | the first 200 characters that adb printed | adb printed nothing |
+| `start_output` | the first 200 characters that adb printed | adb printed nothing, or `start_output_limit` is 0 |
 
 `start_output_limit` of `AdbClient` changes the 200. The length is counted before
 unusual characters are escaped.

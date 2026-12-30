@@ -16,7 +16,13 @@ it, and the reads that it needs to list, describe, choose and prove a device:
   fingerprint;
 - the kernel's boot id.
 
-It opens one TCP connection to the adb server for each request.
+It opens one TCP connection to the adb server for each request:
+
+| Method | Service of the adb server |
+| --- | --- |
+| `shell` | `shell:` |
+| `exec_out`, `open_exec` | `exec:` |
+| `push` | `sync:` |
 
 ## Time limits
 
@@ -65,6 +71,7 @@ documented types and ranges.
 | requests of `AdbClient` | command and serial are a `str`, also beside a `transport_id`; pass a serial that is a number as text | `TypeError` |
 | `AdbClient(...)` | `start_server` is a `bool` | `TypeError` |
 | `push` | the path is a `str`; the content is `bytes`, `bytearray` or `memoryview` | `TypeError` |
+| `push` | the path begins with `/`, has no comma, line feed or NUL, and is at most 1000 bytes | `ValueError` |
 | `ServerAddress(...)` | the host is a `str`, the port an `int` and no `bool` | `TypeError` |
 | `ServerAddress(...)` | the port is 1 to 65535 | `ValueError` |
 
@@ -79,5 +86,5 @@ documented types and ranges.
 - A pinned device object checks its pin before each request. There a wrong
   argument can surface after contact with the server or the device.
 
-**Other wrong values are not refused.** For example, `push` takes `mtime` modulo
+**Some other wrong values are not refused.** For example, `push` takes `mtime` modulo
 2**32, so `-1` is sent as 4294967295.

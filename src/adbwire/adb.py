@@ -602,8 +602,9 @@ def parse_devices(raw: bytes) -> list[DeviceInfo]:
     and length. The rules are those of `parse_devices_l`; besides, `serial_exact`
     is False for a serial that is not valid UTF-8.
 
-    Every device is listed, also one that cannot be chosen (see
-    `adbwire.select.select_device`) or whose serial is too long for a request.
+    A device is listed also when `adbwire.select.select_device` refuses it, or
+    when its serial cannot go into a request: a serial with a NUL or a carriage
+    return in it, or one that is too long, is listed with `serial_exact` True.
     """
     # Bytes that are not UTF-8 end no line in either reading, so the lines of
     # the two match.

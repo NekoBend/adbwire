@@ -52,6 +52,12 @@ def test_unusual_white_space_belongs_to_the_serial(
     ]
 
 
+@pytest.mark.parametrize("serial", ["a\0b", "a\rb", "x" * 70_000])
+def test_a_serial_that_cannot_be_sent_is_listed_as_exact(serial: str) -> None:
+    (found,) = parse_devices(f"{serial} device\n".encode())
+    assert (found.serial, found.state, found.serial_exact) == (serial, "device", True)
+
+
 @pytest.mark.parametrize(
     "serial",
     ["emulator-5554", "0123456789ABCDEF", "192.168.1.5:5555", "x" * 40, "[::1]:5555"],

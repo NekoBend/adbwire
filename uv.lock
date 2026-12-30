@@ -4,7 +4,7 @@ requires-python = ">=3.12"
 
 [[package]]
 name = "adbwire"
-version = "0.1.0a2.dev0"
+version = "0.1.0a2"
 source = { editable = "." }
 
 [package.dev-dependencies]

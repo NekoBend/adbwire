@@ -30,7 +30,7 @@ could not be read is `None`; it does not fail the listing.
 
 `parse_devices()` reads the answer of the adb server to `host:devices-l`, for code
 that talks to the server in its own way, for example with asyncio. It opens no
-connection. `select_device()` takes its result. It is newer than v0.1.0a1.
+connection. `select_device()` takes its result.
 
 ```python
 from adbwire.adb import parse_devices

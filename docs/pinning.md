@@ -76,7 +76,7 @@ prove it by. The object then refuses every later request.
 
 Code without a device object can read the identity itself, for example to learn
 after a reconnect whether the serial still means the same device. The names are in
-`adbwire.select`; `parse_identity` is newer than v0.1.0a1:
+`adbwire.select`:
 
 | Name | What it is |
 | --- | --- |

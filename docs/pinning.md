@@ -105,14 +105,17 @@ Compare a field only when it was read both times:
 
 ### What a difference means
 
-| Read both times | It means |
+Go through the rows from the top; the first one that fits counts.
+
+| Of the fields read both times | It means |
 | --- | --- |
-| `boot_id` is the same | the same boot of the same device, as far as these values can tell |
-| `serialno` differs | another device |
-| `fingerprint` differs | another build: another device, or the same one after an update |
+| `serialno` differs | another device, also when `boot_id` is the same |
+| `fingerprint` or `emulator` differs | another build: another device, or the same one after an update |
+| all are the same, `boot_id` among them | the same boot of the same device, as far as these values can tell |
+| all are the same, but `boot_id` was not read both times | not decided |
 | only `boot_id` differs | another boot: the same device after a restart, **or another device** |
 
-**The last row cannot be decided by these values.** Two emulators of one image can
+**The last two rows cannot be decided by these values.** Two emulators of one image can
 have the same `serialno` and `fingerprint`, and so can two physical devices that do
 not give their serial number. Decide in your code what happens then, and tell your
 user.

@@ -87,8 +87,8 @@ class DeviceIdentity(NamedTuple):
     """What `IDENTITY_COMMAND` read from a device: emulator or not, serial
     number, build and boot id.
 
-    ``emulator`` is True when the property for it was exactly ``1``; False also
-    when it could not be read. ``serialno`` and ``fingerprint`` are ``""`` when the
+    ``emulator`` is True when the property for it was ``1``; False also when it
+    could not be read. ``serialno`` and ``fingerprint`` are ``""`` when the
     device does not give them. ``boot_id`` is the random id (a lowercase UUID)
     that the kernel makes when it boots, or ``""`` when it could not be read.
 
@@ -329,7 +329,11 @@ def parse_identity(raw: bytes) -> DeviceIdentity | None:
     It asks no device, so code that runs the command in its own way can use it
     too, and then has to limit how much it reads. A value that is missing or
     malformed is no error: a boot id that is no UUID, also one cut short, becomes
-    ``""``. A pin takes an identity without a ``fingerprint`` for unreadable.
+    ``""``. Bytes that are not UTF-8 become U+FFFD, and white space around a
+    value is dropped, so two different values can become the same.
+
+    A pin is made only with a ``fingerprint``, and later wants every field the
+    same.
     """
     return _parse_identity(raw.decode("utf-8", errors="replace"))
 

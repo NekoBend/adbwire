@@ -56,7 +56,7 @@ Its `code` is a fixed string to test for:
 | `adb_error` | `AdbError` |
 | `input_failed` | `InputFailedError`, for the tools built on adbwire |
 
-Wrong values are not an `AdbwireError`:
+These wrong values are not an `AdbwireError`:
 
 - A malformed address, or an `adb` argument that names no usable file, is a
   `ValueError`.

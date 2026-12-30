@@ -81,24 +81,44 @@ after a reconnect whether the serial still means the same device. The names are 
 | Name | What it is |
 | --- | --- |
 | `IDENTITY_COMMAND` | a shell command that only reads |
-| `parse_identity(raw)` | its output, as bytes, turned into a `DeviceIdentity`; `None` when it is not complete |
+| `parse_identity(raw)` | its output, as bytes, turned into a `DeviceIdentity`; `None` unless it has four lines |
 | `DeviceIdentity` | `emulator`, `serialno`, `fingerprint`, `boot_id` |
+
+With `client` and `device` as at the top of the [README](../README.md):
 
 ```python
 from adbwire.select import IDENTITY_COMMAND, parse_identity
 
-before = parse_identity(client.shell(serial, IDENTITY_COMMAND))
+before = parse_identity(client.shell(device.serial, IDENTITY_COMMAND))
 ```
 
-What a difference means:
+### Missing values
 
-| Changed | It is |
+A value that is missing proves nothing, neither the same device nor another one.
+Compare a field only when it was read both times:
+
+| Field | Missing when it is |
 | --- | --- |
-| nothing, and the boot id is not empty | the same device, not restarted, or one that gives the same values |
-| `boot_id` alone | the same device after a restart, **or another emulator of the same image** |
-| `fingerprint` | another device, or the same one after a system update |
-| `serialno` or `emulator` | another device |
+| `serialno`, `fingerprint` | empty |
+| `boot_id` | empty; one that was cut short or is malformed becomes empty too |
+| `emulator` | `False` can mean that the property was not there; it does not prove a physical device |
 
-- A value that could not be read is empty. Two empty values prove nothing: do not
-  compare identities without a `fingerprint`.
+### What a difference means
+
+| Read both times | It means |
+| --- | --- |
+| `boot_id` is the same | the same boot of the same device, as far as these values can tell |
+| `serialno` differs | another device |
+| `fingerprint` differs | another build: another device, or the same one after an update |
+| only `boot_id` differs | another boot: the same device after a restart, **or another device** |
+
+**The last row cannot be decided by these values.** Two emulators of one image can
+have the same `serialno` and `fingerprint`, and so can two physical devices that do
+not give their serial number. Decide in your code what happens then, and tell your
+user.
+
+- `serialno` is what the device says of itself. It need not be the serial in the
+  device list.
 - The answer is about the moment of the read. The device can change right after it.
+- `parse_identity()` limits no size. When you read from a connection of your own, limit
+  how much you read.

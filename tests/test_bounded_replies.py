@@ -189,6 +189,7 @@ BOOT = "12345678-1234-1234-1234-123456789abc"
         (f"\r\nR5\r\nfp\r\n{BOOT}\r\n", DeviceIdentity(False, "R5", "fp", BOOT)),  # noqa: FBT003
         ("\nR5\nfp\n\n", DeviceIdentity(False, "R5", "fp", "")),  # noqa: FBT003
         ("\nR5\nfp\nnot a boot id\n", DeviceIdentity(False, "R5", "fp", "")),  # noqa: FBT003
+        ("1\nEMU\nfp\n1234", DeviceIdentity(True, "EMU", "fp", "")),  # noqa: FBT003
         ("\n\n\n\n", DeviceIdentity(False, "", "", "")),  # noqa: FBT003
         ("", None),
         ("1\nEMU\nfp\n", None),
@@ -197,7 +198,9 @@ BOOT = "12345678-1234-1234-1234-123456789abc"
 def test_the_public_parser_reads_the_bytes_of_the_command(
     raw: str, found: DeviceIdentity | None
 ) -> None:
-    assert parse_identity(raw.encode()) == found == _parse_identity(raw)
+    result = parse_identity(raw=raw.encode())
+    assert result == found == _parse_identity(raw)
+    assert result is None or type(result) is DeviceIdentity
 
 
 def test_bytes_that_are_not_utf8_are_no_error_in_an_identity() -> None:

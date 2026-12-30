@@ -30,7 +30,7 @@ could not be read is `None`; it does not fail the listing.
 
 `parse_devices()` reads the answer of the adb server to `host:devices-l`, for code
 that talks to the server in its own way, for example with asyncio. It opens no
-connection. `select_device()` takes its result.
+connection. `select_device()` takes its result. It is newer than v0.1.0a1.
 
 ```python
 from adbwire.adb import parse_devices
@@ -41,7 +41,7 @@ for info in parse_devices(raw):
 ```
 
 - Pass only the list of a successful answer: the bytes after the status `OKAY` and
-  the length. The text of a `FAIL` would be read as a device.
+  the length. The text of a `FAIL` could be read as a device.
 - A line without a serial and a state is skipped. An empty answer gives an empty list.
 - A device without a serial has the text `(no serial number)` as its serial, with
   `serial_exact` true. Send no request by that text.

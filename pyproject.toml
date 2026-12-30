@@ -1,6 +1,6 @@
 [project]
 name = "adbwire"
-version = "0.1.0a2"
+version = "0.1.0a3.dev0"
 description = "A small client for the local adb server: lists devices, runs commands on one, and keeps the same device in use. Standard library only."
 readme = "README.md"
 requires-python = ">=3.12"

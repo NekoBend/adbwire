@@ -26,8 +26,8 @@ print(client.shell(device.serial, "getprop ro.product.model").decode())
 The time is the median of 40 starts on one Linux machine with Python 3.14, late
 in 2026.
 
-**Status: alpha.** The API may change in any later version. This is
-version 0.1.0a2.
+**Status: alpha.** The API may change in any later version. This page
+describes version 0.1.0a3.dev0, a development snapshot after 0.1.0a2.
 
 ## Installation
 

@@ -56,6 +56,9 @@ def test_the_changelog_and_the_install_command_name_a_release():
     assert commands == [f'pip install "{address}"']
     assert f"Without `@v{newest}`" in readme
     page = f"https://github.com/NekoBend/adbwire/releases/tag/v{newest}"
-    assert f"[{newest}]: {page}" in changelog.splitlines()
+    lines = changelog.splitlines()
+    assert f"[{newest}]: {page}" in lines
+    since = f"https://github.com/NekoBend/adbwire/compare/v{newest}...main"
+    assert f"[Unreleased]: {since}" in lines
     if ".dev" not in adbwire.__version__:
         assert newest == adbwire.__version__

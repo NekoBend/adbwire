@@ -49,6 +49,7 @@ __all__ = [
     "ServerAddress",
     "adb_variables",
     "find_adb",
+    "parse_devices",
     "parse_devices_l",
     "quote_args",
     "resolve_server_address",
@@ -588,14 +589,25 @@ def parse_devices_l(text: str) -> list[DeviceInfo]:
     are skipped, and the next one ends it; it keeps white space of other kinds.
     The serial of a device without one is the literal ``(no serial number)``.
     `serial_exact` is always True here: a text no longer shows what the server
-    sent.
+    sent. `parse_devices` takes the bytes and shows it.
     """
     devices = (_parse_device_line(line) for line in text.split("\n"))
     return [device for device in devices if device is not None]
 
 
-def _parse_devices(raw: bytes) -> list[DeviceInfo]:
-    """`parse_devices_l` for what the server sent, which need not be UTF-8."""
+def parse_devices(raw: bytes) -> list[DeviceInfo]:
+    """Parse the answer of the adb server to ``host:devices-l``, as bytes.
+
+    `AdbClient.devices` uses it. It opens no connection, so code that asks the
+    server in its own way can use it too. `raw` is what follows the status OKAY
+    and the length; the text of a FAIL is no list and must not come here.
+
+    The rules are those of `parse_devices_l`: a line without a serial and a state
+    is skipped, and an empty answer gives an empty list. Besides, `serial_exact`
+    is False for a serial that is not valid UTF-8. It says nothing else: a serial
+    is not checked for its length or for control characters, and a device is
+    listed also when `adbwire.select.select_device` refuses it.
+    """
     # Bytes that are not UTF-8 end no line in either reading, so the lines of
     # the two match.
     shown = raw.decode("utf-8", "replace").split("\n")
@@ -1190,7 +1202,7 @@ class AdbClient:
 
     def devices(self) -> list[DeviceInfo]:
         """List the devices the server knows (``host:devices-l``)."""
-        return _parse_devices(self._host_query("host:devices-l"))
+        return parse_devices(self._host_query("host:devices-l"))
 
     def shell(
         self,

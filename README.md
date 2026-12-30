@@ -34,7 +34,7 @@ describes version 0.1.0a2.dev0, a development snapshot after the first alpha.
 adbwire is not published on PyPI. Install the first alpha from GitHub (git is needed):
 
 ```sh
-pip install "git+https://github.com/NekoBend/adbwire@v0.1.0a1"
+pip install "git+https://github.com/NekoBend/adbwire.git@v0.1.0a1"
 ```
 
 Without `@v0.1.0a1` you get the newest state instead.

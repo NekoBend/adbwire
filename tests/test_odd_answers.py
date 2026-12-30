@@ -15,6 +15,7 @@ from adbwire.adb import (
     AdbClient,
     ServerAddress,
     find_adb,
+    parse_devices,
     parse_devices_l,
 )
 from adbwire.errors import AdbError
@@ -34,7 +35,7 @@ def listed(monkeypatch: pytest.MonkeyPatch, text: str) -> list[tuple[str, str, b
     client = AdbClient(DEFAULT_SERVER, start_server=False)
     monkeypatch.setattr(client, "_host_query", lambda _request: text.encode())
     devices = client.devices()
-    assert devices == parse_devices_l(text)
+    assert devices == parse_devices_l(text) == parse_devices(text.encode())
     return [(d.serial, d.state, d.serial_exact) for d in devices]
 
 
@@ -49,6 +50,35 @@ def test_unusual_white_space_belongs_to_the_serial(
         (whole, "device", True),
         ("LAB", "device", True),
     ]
+
+
+# The last one fits into an answer, but not into a request with it.
+@pytest.mark.parametrize("serial", ["a\0b", "a\rb", "x" * 65_521])
+def test_a_serial_is_listed_without_a_check_of_its_length_or_characters(
+    serial: str,
+) -> None:
+    (found,) = parse_devices(f"{serial} device\n".encode())
+    assert (found.serial, found.state, found.serial_exact) == (serial, "device", True)
+
+
+@pytest.mark.parametrize(
+    ("raw", "found"),
+    [
+        (b"", []),
+        (b"\n\n", []),
+        (b"only-a-serial\n", []),
+        (b"(no serial number)  device\n", [("(no serial number)", "device", True)]),
+    ],
+)
+def test_what_an_answer_without_ordinary_entries_gives(
+    raw: bytes, found: list[tuple[str, str, bool]]
+) -> None:
+    listed = [(d.serial, d.state, d.serial_exact) for d in parse_devices(raw)]
+    assert listed == found
+
+
+def test_every_parser_is_exported() -> None:
+    assert {"parse_devices", "parse_devices_l"} <= set(adb.__all__)
 
 
 @pytest.mark.parametrize(

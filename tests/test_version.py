@@ -51,9 +51,12 @@ def test_the_changelog_and_the_install_command_name_a_release():
     assert releases, "the changelog has no release"
     newest = releases[0]
     assert ".dev" not in newest
-    # Up to the quote: a longer name of a tag is another tag.
-    assert re.findall(r'adbwire@v([^"]+)"', readme) == [newest]
+    installed = re.findall(r"^pip install (.+)$", readme, flags=re.MULTILINE)
+    assert [line.strip("\"'") for line in installed] == [
+        f"git+https://github.com/NekoBend/adbwire.git@v{newest}"
+    ]
     assert f"Without `@v{newest}`" in readme
-    assert f"[{newest}]: https://github.com/NekoBend/adbwire/releases/tag/" in changelog
+    page = f"https://github.com/NekoBend/adbwire/releases/tag/v{newest}"
+    assert f"[{newest}]: {page}" in changelog.splitlines()
     if ".dev" not in adbwire.__version__:
         assert newest == adbwire.__version__

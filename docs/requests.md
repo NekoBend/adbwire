@@ -44,18 +44,22 @@ The start of the adb server has
 
 ## The rights of a pushed file
 
-`push` asks for a file that only its owner can read and write (`mode`, 600 by
-default). **The device decides, and can give more:** an Android 16 emulator gave the
-owner's rights to everybody (666).
+`push` asks for a regular file that only its owner can read and write:
+`mode=0o100600`, the type of the file and the rights 0600. **The device decides, and
+can give more:** an Android 16 emulator gave the rights 0666, so everybody who
+reaches the file could read and change it.
 
 - Put no secret into a pushed file.
-- If you need 600, run `chmod 600` on the file after the push. Until then others
-  can open it.
+- Do not trust a file, such as a script to run, that lay where others can write to
+  it. Push it into a folder that only you can enter.
+- `chmod 600` after the push is no full answer: others can have opened or changed the
+  file before. `shell()` does not return the exit status of a command, so look at the
+  rights afterwards, for example with `stat`.
 
 ## Errors
 
-A failure of the adb server or of a device raises a subclass of
-`adbwire.errors.AdbwireError`.
+A failure of the adb server or of a device that is passed to the caller raises a
+subclass of `adbwire.errors.AdbwireError`.
 Its `code` is a fixed string to test for:
 
 | `code` | Class |

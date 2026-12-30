@@ -101,7 +101,7 @@ except AdbwireError as error:
   that search can contact a network folder.
 - **A timeout is not a limit for a whole command.** For `shell`, `exec_out` and
   `push` it is the longest silence while an answer is read ([time limits](docs/requests.md#time-limits)).
-- **Put no secret into a pushed file.** The device can let others read and change it
+- **A pushed file is not private.** The device can let others read and change it
   ([its rights](docs/requests.md#the-rights-of-a-pushed-file)).
 - **Not every wrong argument is refused.** Pass the documented types and ranges
   ([what is checked](docs/requests.md#what-is-checked-before-a-request)).

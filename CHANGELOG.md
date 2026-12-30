@@ -15,11 +15,11 @@ The first alpha. The pages under [docs](docs) state the rules and the limits.
 
 - `AdbClient`: the server's version, the device list, `shell`, `exec_out`,
   `open_exec` and `push`.
-- `devices`, `select_device` and `device_details`: list the devices, choose one,
-  and read its API level and whether it is an emulator
+- `devices` and `select_device`: list the devices and choose one. `device_details`
+  lists them with API level and emulator or not, where that could be read
   ([devices.md](docs/devices.md)).
-- `resolve_server_address` and `find_adb`: the address of the server and the adb
-  program, from an argument, the environment, `PATH` or the SDK folders
+- `resolve_server_address`: the address of the server, from an argument or the
+  environment. `find_adb`: the adb program, also from `PATH` or the SDK folders
   ([connecting.md](docs/connecting.md)).
 - The start of the adb server when none answers at the default address, with
   `start_timeout` and `start_output_limit`
@@ -29,7 +29,7 @@ The first alpha. The pages under [docs](docs) state the rules and the limits.
   ([why](docs/devices.md#serials-that-cannot-be-trusted)).
 - A pin that keeps the device objects of the tools built on adbwire on one device,
   within [its limits](docs/pinning.md#what-a-pin-cannot-notice).
-- Errors with a fixed `code` and `details`
+- `AdbwireError` and its subclasses, each with a fixed `code`, and `details`
   ([the codes](docs/requests.md#errors)).
 - Type annotations for the whole package.
 

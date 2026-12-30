@@ -1289,8 +1289,8 @@ class AdbClient:
         `mode` is the file's full mode (type and permissions) that the device
         is asked for; the default is a regular file only its owner can read
         and write. The device can give more: one with Android 16 gave the
-        owner's rights to everybody. So push no secret, and run ``chmod`` when
-        the permissions matter.
+        owner's rights to everybody. So push no secret, and do not trust a file
+        that others could change; a ``chmod`` comes after they could open it.
 
         An existing file is replaced by the device's own sync service.
         `transport_id` and `_before_send` are as for `shell`; `_before_send`

@@ -11,6 +11,7 @@ refused. Some replacements [cannot be noticed](#what-a-pin-cannot-notice).
 - [One request at a time](#one-request-at-a-time)
 - [After a failure](#after-a-failure)
 - [What a pin cannot notice](#what-a-pin-cannot-notice)
+- [Comparing devices yourself](#comparing-devices-yourself)
 
 ## Device objects
 
@@ -70,3 +71,62 @@ prove it by. The object then refuses every later request.
 - **The same serial and number:** a device that took over both goes unnoticed as
   long as no request failed and no check found the number missing or offline.
 - **The last instant:** a swap between the check and the request goes unnoticed.
+
+## Comparing devices yourself
+
+Code without a device object can read the identity itself, for example to learn
+after a reconnect whether the serial still means the same device. The names are in
+`adbwire.select`; `parse_identity` is newer than v0.1.0a1:
+
+| Name | What it is |
+| --- | --- |
+| `IDENTITY_COMMAND` | a shell command that only reads |
+| `parse_identity(raw)` | its output, as bytes, turned into a `DeviceIdentity`; `None` unless it has four lines |
+| `DeviceIdentity` | `emulator`, `serialno`, `fingerprint`, `boot_id` |
+
+With `client` and `device` as at the top of the [README](../README.md):
+
+```python
+from adbwire.select import IDENTITY_COMMAND, parse_identity
+
+before = parse_identity(client.shell(device.serial, IDENTITY_COMMAND))
+```
+
+### Missing values
+
+A value that is missing proves nothing, neither the same device nor another one.
+Compare a field only when it was read both times:
+
+| Field | Missing when it is |
+| --- | --- |
+| `serialno`, `fingerprint` | empty |
+| `boot_id` | empty; one that was cut short or is malformed becomes empty too |
+| `emulator` | `False` can mean that the property was not there; it does not prove a physical device |
+
+### What a difference means
+
+Go through the rows from the top; the first one that fits counts. `serialno`,
+`fingerprint` and `boot_id` are compared only when they were read both times,
+`emulator` always.
+
+| Row | What you see | It means |
+| --- | --- | --- |
+| 1 | `serialno` differs | another device, also when `boot_id` is the same |
+| 2 | `fingerprint` differs | not decided: another device, or the same one after an update |
+| 3 | `emulator` differs | not decided: `False` can be a missing value |
+| 4 | `boot_id` was not read both times | not decided |
+| 5 | `boot_id` is the same | the same boot of the same device, [as far as these values can tell](#what-a-pin-cannot-notice) |
+| 6 | `boot_id` differs | not decided: the same device after a restart, **or another device** |
+
+**Row 6 is the one to think about.** Two emulators can have the same `serialno` and
+`fingerprint`, and so can two physical devices that do not give their serial number.
+Decide in your code what happens then, and tell your user.
+
+- For emulators the name of the virtual device can help: `getprop
+  ro.boot.qemu.avd_name`, or `getprop ro.kernel.qemu.avd_name` on old images. Seen on
+  Android 7, 16 and 17; one of the two was filled.
+- `serialno` is what the device says of itself. It need not be the serial in the
+  device list.
+- The answer is about the moment of the read. The device can change right after it.
+- `parse_identity()` limits no size. When you read from a connection of your own, limit
+  how much you read.

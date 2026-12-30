@@ -39,7 +39,10 @@ READY_STATE: Final = "device"
 OFFLINE_STATE: Final = "offline"
 
 
-# The boot id is a random UUID the kernel makes at every boot, so it tells two
+# The shell command whose output `parse_identity` reads. It only reads, and needs
+# nothing but a shell with `getprop` and `cat`, as every Android device has.
+#
+# The boot id is a random UUID the kernel makes when it boots, so it tells two
 # emulators of one image (same serial number and build) apart, and one
 # emulator before and after a restart. ``echo "$(cat ...)"`` prints exactly one
 # line, empty when the file cannot be read.
@@ -81,11 +84,17 @@ def _dispatch(send_by: object, epoch: object) -> _Dispatch | None:
 
 
 class DeviceIdentity(NamedTuple):
-    """What `Device.identity` read: emulator or not, serial number, build and
-    boot id.
+    """What `IDENTITY_COMMAND` read from a device: emulator or not, serial
+    number, build and boot id.
 
-    ``boot_id`` is the kernel's random boot id (a lowercase UUID), or ``""``
-    when it could not be read.
+    ``emulator`` is True when the property for it was ``1``; False also when it
+    could not be read. ``serialno`` and ``fingerprint`` are ``""`` when the
+    device does not give them. ``boot_id`` is the random id (a lowercase UUID)
+    that the kernel makes when it boots, or ``""`` when it could not be read.
+
+    Two different boot ids are two boots. Whether of one device that restarted or
+    of two devices, the other fields cannot always tell: two emulators of one
+    image can have the same serial number and build.
     """
 
     emulator: bool
@@ -312,6 +321,22 @@ def device_details(
             emulator = None if qemu is None else qemu == "1"
         details.append(DeviceDetails(info, api_level, emulator))
     return details
+
+
+def parse_identity(raw: bytes) -> DeviceIdentity | None:
+    """Read the output of `IDENTITY_COMMAND`; None unless it has four lines.
+
+    It asks no device, so code that runs the command in its own way can use it
+    too, and then has to limit how much it reads. A value that is missing or
+    malformed is no error: a boot id that is no UUID, also one cut short, becomes
+    ``""``. Bytes that are not UTF-8 become U+FFFD, and white space around a
+    value is dropped, so two different values can become the same.
+
+    A pin is made only with a ``fingerprint``. It follows a device to another
+    number only when the boot id could be read at first and all four fields are
+    the same again.
+    """
+    return _parse_identity(raw.decode("utf-8", errors="replace"))
 
 
 def _parse_identity(text: str) -> DeviceIdentity | None:

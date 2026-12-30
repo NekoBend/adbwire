@@ -38,7 +38,7 @@ from adbwire.select import (
     READY_STATE,
     DeviceIdentity,
     _Dispatch,
-    _parse_identity,
+    parse_identity,
 )
 from adbwire.state import _DeviceState
 
@@ -564,7 +564,7 @@ class _PinMixin(_DeviceState):
         except _OPTIONAL_ERRORS:
             self._epoch += 1
             return None
-        return _parse_identity(raw.decode("utf-8", errors="replace"))
+        return parse_identity(raw)
 
     def _first_proof(self) -> tuple[int, DeviceIdentity]:
         """The transport the device was chosen on and the identity read
@@ -588,13 +588,13 @@ class _PinMixin(_DeviceState):
             )
             details = {"serial": self.serial, "reason": "device_changed"}
             raise DeviceNotFoundError(msg, details=details)
-        found = _parse_identity(
+        found = parse_identity(
             self._client.shell(
                 self.serial,
                 IDENTITY_COMMAND,
                 transport_id=transport,
                 _max_output=MAX_SHORT_OUTPUT_BYTES,
-            ).decode("utf-8", errors="replace")
+            )
         )
         if found is None or not found.fingerprint:
             msg = (

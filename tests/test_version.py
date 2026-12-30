@@ -1,4 +1,4 @@
-"""The version is written in pyproject.toml, the package and the README."""
+"""The version is the same wherever it is written."""
 
 from __future__ import annotations
 
@@ -35,3 +35,19 @@ def test_the_readme_names_the_version():
     named = re.findall(r"\bversion (\d[0-9A-Za-z.+]*[0-9A-Za-z])", readme)
     assert named
     assert set(named) == {adbwire.__version__}
+
+
+def test_the_lock_file_has_the_version():
+    with (ROOT / "uv.lock").open("rb") as handle:
+        packages = tomllib.load(handle)["package"]
+    (own,) = [package for package in packages if package["name"] == "adbwire"]
+    assert own["version"] == adbwire.__version__
+
+
+def test_the_changelog_and_the_install_command_name_a_release():
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    newest = re.findall(r"^## \[(\d[^\]]*)\]", changelog, flags=re.MULTILINE)[0]
+    assert re.findall(r"adbwire@v([0-9A-Za-z.]+)", readme) == [newest]
+    if ".dev" not in adbwire.__version__:
+        assert newest == adbwire.__version__

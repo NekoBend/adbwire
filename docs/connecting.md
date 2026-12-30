@@ -45,7 +45,8 @@ adbwire runs `adb start-server` when all of this is true:
 - it cannot connect;
 - no address was chosen;
 - starting was not turned off with `start_server=False`;
-- adb was found.
+- adb was found. An `AdbClient` that you make yourself does not look for it: pass
+  `adb_path`, for example `find_adb()`.
 
 It does so at most once per client object as long as its requests do not
 overlap. Two at the same moment, from two threads, can each run it.

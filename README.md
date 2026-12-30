@@ -26,16 +26,18 @@ print(client.shell(device.serial, "getprop ro.product.model").decode())
 The time is the median of 40 starts on one Linux machine with Python 3.14, late
 in 2026.
 
-**Status: alpha.** The API may change in any later version. This is a development
-snapshot, version 0.1.0a1.dev0; no alpha is tagged yet.
+**Status: alpha.** The API may change in any later version. This is
+version 0.1.0a1, the first alpha.
 
 ## Installation
 
-From GitHub (git is needed):
+adbwire is not published on PyPI. Install the first alpha from GitHub (git is needed):
 
 ```sh
-pip install git+https://github.com/NekoBend/adbwire.git
+pip install "git+https://github.com/NekoBend/adbwire@v0.1.0a1"
 ```
+
+Without `@v0.1.0a1` you get the newest state instead.
 
 [uiprobe](https://github.com/NekoBend/uiprobe) and the tools built with it use
 adbwire. Before its commit 00e347c of 2026-12-30 uiprobe contained a copy: do not
@@ -99,6 +101,8 @@ except AdbwireError as error:
   that search can contact a network folder.
 - **A timeout is not a limit for a whole command.** For `shell`, `exec_out` and
   `push` it is the longest silence while an answer is read ([time limits](docs/requests.md#time-limits)).
+- **A pushed file is not private.** The device can let others read and change it
+  ([its rights](docs/requests.md#the-rights-of-a-pushed-file)).
 - **Not every wrong argument is refused.** Pass the documented types and ranges
   ([what is checked](docs/requests.md#what-is-checked-before-a-request)).
 - **By default requests go by serial**, also to another device that has taken over
@@ -117,7 +121,9 @@ except AdbwireError as error:
 
 - Python 3.12 or newer, and no other Python package. CI tests Linux and
   Windows with Python 3.12, 3.13 and 3.14, not macOS.
-- An adb server that sees a device or an emulator.
+- An adb server that sees a device or an emulator. Tried once with adb 37.0.1 and
+  an Android 16 emulator; the tests use a fake server. Physical devices are
+  untested.
 - `adb` from the Android SDK Platform-Tools, only to start that server.
 
 ## Documentation
@@ -126,7 +132,7 @@ except AdbwireError as error:
 | --- | --- |
 | [connecting.md](docs/connecting.md) | the server's address, starting it, finding adb |
 | [devices.md](docs/devices.md) | listing and choosing devices, serials |
-| [requests.md](docs/requests.md) | time limits, errors, checks of arguments |
+| [requests.md](docs/requests.md) | time limits, pushed files, errors, checks of arguments |
 | [pinning.md](docs/pinning.md) | keeping a device object on one device |
 | [CHANGELOG.md](CHANGELOG.md) | what changes |
 

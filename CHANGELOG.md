@@ -7,8 +7,9 @@ release may change the API.
 
 ## [Unreleased]
 
-What the first alpha, 0.1.0a1, will hold. The [README](README.md) states the
-rules and the limits of each point; the entries here only name them.
+What the first alpha, 0.1.0a1, will hold. The pages under
+[docs](docs) state the rules and the limits of each point; the entries here only
+name them.
 
 ### Added
 
@@ -20,7 +21,8 @@ rules and the limits of each point; the entries here only name them.
   and `read_line`, which a `with` statement closes. A timeout is a limit for
   silence or for a whole answer, depending on the request.
 - The start of the adb server: after a failed connection the client can run
-  `adb start-server`, once, under the rules that the README states.
+  `adb start-server`, once, under the rules in
+  [docs/connecting.md](docs/connecting.md#starting-the-adb-server).
   `start_timeout` is one time budget for adb and the attempts to connect after
   it; creating and stopping the process of adb can take longer. When no server
   comes up, the details of the error have `start_exit_status` and
@@ -45,7 +47,7 @@ rules and the limits of each point; the entries here only name them.
   used for one request at a time, it checks before each one that the server still
   lists the serial under the pinned number. It can follow the device to another
   number after proving the identity again. Some replacements cannot be noticed;
-  the README lists these cases.
+  [docs/pinning.md](docs/pinning.md#what-a-pin-cannot-notice) lists these cases.
 - `adbwire.errors`: `AdbwireError`, the base class for failures of the server and
   of devices, with a fixed `code` and `details`. Its messages show text of the adb server or a device
   escaped. `AdbVariableError`, a `ValueError`, names the environment variable

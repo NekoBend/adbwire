@@ -529,7 +529,7 @@ def test_a_failure_stops_a_changing_call_that_may_follow(phone, number, asked):
 
 
 def test_a_request_that_found_no_pin_goes_by_serial_after_one_was_made(phone):
-    # The README names this limit: requests of one object must not overlap.
+    # docs/pinning.md names this limit: requests of one object must not overlap.
     device = unpinned(phone)
     after_the_check(device, device.pin_transport)
     assert send(device) == "ok\n"

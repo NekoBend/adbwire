@@ -90,7 +90,7 @@ _HEX4 = re.compile(rb"[0-9a-fA-F]{4}")
 # starts with ``[`` and so never matches.
 _FIELD_TOKEN = re.compile(r"[a-z][a-z0-9_]*:")
 # adb prints this in place of the serial of a device that has none.
-_NO_SERIAL = re.compile(r"\(no serial number\)(?=\s|$)")
+_NO_SERIAL: Final = "(no serial number)"
 _ADB_ADDRESS_VARIABLE = "ANDROID_ADB_SERVER_ADDRESS"
 # Variables that choose the adb server address; a started server gets none.
 _ADDRESS_VARIABLES: Final = frozenset(
@@ -546,15 +546,21 @@ def ascii_int(text: str) -> int | None:
 
 
 def _split_serial(line: str) -> tuple[str, list[str]] | None:
-    """Split a ``devices -l`` line into the serial and the tokens after it.
+    """Split a ``devices -l`` line into the serial and the tokens after it; None
+    for a line whose serial is not sure.
 
-    adb puts plain spaces behind the serial. White space of other kinds belongs
-    to it: without that, two devices could seem to have the same one.
+    adb begins a line with the serial and separates with plain spaces. White
+    space of other kinds belongs to the text beside it: without that, two devices
+    could seem to have the same serial, or one could seem ready that is not.
     """
-    if no_serial := _NO_SERIAL.match(line):
-        return no_serial.group(), line[no_serial.end() :].split()
-    serial, _, rest = line.lstrip(" ").partition(" ")
-    return (serial, rest.split()) if serial else None
+    if line.startswith(_NO_SERIAL):
+        serial, rest = _NO_SERIAL, line.removeprefix(_NO_SERIAL)
+        if not rest.startswith(" "):
+            return None
+    else:
+        serial, _, rest = line.partition(" ")  # empty when a space comes first
+    tokens = [token for token in rest.removesuffix("\r").split(" ") if token]
+    return (serial, tokens) if serial else None
 
 
 def _parse_device_line(line: str) -> DeviceInfo | None:
@@ -585,8 +591,9 @@ def parse_devices_l(text: str) -> list[DeviceInfo]:
     The state may contain spaces (``no permissions (...)``): it is everything
     after the serial up to the first token that looks like a ``key:value``
     field, whatever the key. Unknown keys are ignored and lines that cannot be
-    parsed are skipped. A line ends at a line feed. Plain spaces before a serial
-    are skipped, and the next one ends it; it keeps white space of other kinds.
+    parsed are skipped, also one that begins with a space. A line ends at a line
+    feed, and a carriage return before that is dropped. Only plain spaces separate:
+    white space of other kinds stays in the serial, the state or the value.
     The serial of a device without one is the literal ``(no serial number)``.
     `serial_exact` is always True here: a text no longer shows what the server
     sent. `parse_devices` takes the bytes and shows it.

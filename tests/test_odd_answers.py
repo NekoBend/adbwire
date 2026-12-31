@@ -18,7 +18,8 @@ from adbwire.adb import (
     parse_devices,
     parse_devices_l,
 )
-from adbwire.errors import AdbError
+from adbwire.errors import AdbError, DeviceOfflineError
+from adbwire.select import select_device
 
 if TYPE_CHECKING:
     import socket
@@ -166,3 +167,36 @@ def test_quotes_around_an_entry_of_path_are_removed_on_windows_only(
     assert find_adb(None, {"PATH": path}) == tmp_path / found / name
     alone = tmp_path / "old" / name if platform == "win32" else None
     assert find_adb(None, {"PATH": quoted}) == alone
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        " LAB device",
+        "  LAB                 device transport_id:1",
+        "(no serial number)x device",
+        "(no serial number)\u00a0device",
+        "(no serial number)",
+    ],
+)
+def test_a_line_whose_serial_is_not_sure_is_skipped(line: str) -> None:
+    raw = f"{line}\nR5 device\n".encode()
+    assert [d.serial for d in parse_devices(raw)] == ["R5"]
+    assert parse_devices_l(raw.decode()) == parse_devices(raw)
+
+
+@pytest.mark.parametrize("odd", ODD, ids=ascii)
+@pytest.mark.parametrize("state", ["{}device", "device{}", "{} device", "device {}"])
+def test_a_state_with_unusual_white_space_is_not_ready(state: str, odd: str) -> None:
+    line = f"LAB {state.format(odd)} transport_id:1"
+    (found,) = parse_devices(f"{line}\n".encode())
+    assert (found.serial, found.state) == ("LAB", state.format(odd))
+    assert found.transport_id == 1
+    with pytest.raises(DeviceOfflineError):
+        select_device([found], "LAB", {})
+
+
+def test_a_value_keeps_unusual_white_space() -> None:
+    (found,) = parse_devices("LAB device model:a\u00a0b transport_id:1\r\n".encode())
+    assert (found.state, found.model) == ("device", "a\u00a0b")
+    assert found.transport_id == 1

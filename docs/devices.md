@@ -42,7 +42,11 @@ for info in parse_devices(raw):
 
 - Pass only the list of a successful answer: the bytes after the status `OKAY` and
   the length. The text of a `FAIL` could be read as a device.
-- A line without a serial and a state is skipped. An empty answer gives an empty list.
+- A line without a serial and a state is skipped, and so is one that begins with a
+  space, or with `(no serial number)` and no space behind it. An empty answer gives an
+  empty list.
+- Only plain spaces separate. A state with other white space in it, such as a no-break
+  space, is another state than `device`, so the device is not ready.
 - A device without a serial has the text `(no serial number)` as its serial, with
   `serial_exact` true. Send no request by that text.
 - `serial_exact` says only whether the serial was valid UTF-8. A device is listed also

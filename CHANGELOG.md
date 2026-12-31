@@ -7,6 +7,13 @@ release may change the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- A line of the device list that begins with a space, or with `(no serial number)` and
+  no space behind it, is skipped, and only plain spaces
+  separate the state and the values. Before, such a device could seem to have another
+  serial, or to be ready. No adb is known to print such lines.
+
 ## [0.1.0a2] - 2026-12-31
 
 Two parsers for code that talks to the adb server in its own way. Nothing that

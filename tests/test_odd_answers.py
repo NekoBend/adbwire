@@ -177,9 +177,13 @@ def test_quotes_around_an_entry_of_path_are_removed_on_windows_only(
         "(no serial number)x device",
         "(no serial number)\u00a0device",
         "(no serial number)",
+        "LAB \t transport_id:1",  # a state is missing
+        "LAB \tmodel:X transport_id:1",
+        "LAB \u00a0",
+        "LAB \u00a0 \t usb:1-1",
     ],
 )
-def test_a_line_whose_serial_is_not_sure_is_skipped(line: str) -> None:
+def test_a_line_without_a_sure_serial_or_a_state_is_skipped(line: str) -> None:
     raw = f"{line}\nR5 device\n".encode()
     assert [d.serial for d in parse_devices(raw)] == ["R5"]
     assert parse_devices_l(raw.decode()) == parse_devices(raw)

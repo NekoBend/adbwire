@@ -572,7 +572,9 @@ def _parse_device_line(line: str) -> DeviceInfo | None:
         (i for i, t in enumerate(tokens) if _FIELD_TOKEN.match(t)), len(tokens)
     )
     state = " ".join(tokens[:split])
-    if not state:
+    # White space alone, or a property behind it, is no state.
+    said = state.lstrip()
+    if not said or _FIELD_TOKEN.match(said):
         return None
     fields = dict(t.split(":", 1) for t in tokens[split:] if ":" in t)
     return DeviceInfo(
@@ -592,7 +594,7 @@ def parse_devices_l(text: str) -> list[DeviceInfo]:
     after the serial up to the first token that looks like a ``key:value``
     field, whatever the key. Unknown keys are ignored and lines that cannot be
     parsed are skipped, also one that begins with a space. A line ends at a line
-    feed, and a carriage return before that is dropped. Only plain spaces separate:
+    feed, and a carriage return at its end is dropped. Only plain spaces separate:
     white space of other kinds stays in the serial, the state or the value.
     The serial of a device without one is the literal ``(no serial number)``.
     `serial_exact` is always True here: a text no longer shows what the server

@@ -9,7 +9,8 @@ release may change the API.
 
 ### Fixed
 
-- A line of the device list that begins with a space is skipped, and only plain spaces
+- A line of the device list that begins with a space, or with `(no serial number)` and
+  no space behind it, is skipped, and only plain spaces
   separate the state and the values. Before, such a device could seem to have another
   serial, or to be ready. No adb is known to print such lines.
 

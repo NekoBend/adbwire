@@ -21,6 +21,7 @@ MODULES = (
     "packagename",
     "pin",
     "select",
+    "shellv2",
     "state",
     "wire",
 )
@@ -65,6 +66,9 @@ def test_the_main_names_are_among_them() -> None:
         "errors.AdbwireError",
         "pin._PinMixin.set_pin_watch",
         "select.select_device",
+        "shellv2.ShellV2Decoder.feed",
+        "shellv2.ShellV2Decoder.receiving",
+        "shellv2.collect_events",
         "state._DeviceState",
         "wire.refusal",
     } <= {name for name, _ in CALLABLES}

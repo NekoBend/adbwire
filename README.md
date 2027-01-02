@@ -55,7 +55,7 @@ install such a state beside adbwire, because both claim the same files.
 | talk to a command while it runs | `AdbClient.open_exec()` | [requests.md](docs/requests.md) |
 | write a file to the device | `AdbClient.push()` | [requests.md](docs/requests.md#what-is-checked-before-a-request) |
 | find the server's address and adb | `resolve_server_address()`, `find_adb()` | [connecting.md](docs/connecting.md) |
-| talk to the adb server in your own way | `adbwire.wire` | [protocol.md](docs/protocol.md) |
+| talk to the adb server in your own way | `adbwire.wire`, `adbwire.shellv2` | [protocol.md](docs/protocol.md) |
 | build a tool that stays on one device | a pinned device object | [pinning.md](docs/pinning.md) |
 
 adbwire has no command of its own.

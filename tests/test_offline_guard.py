@@ -244,6 +244,7 @@ ALLOWED_IMPORTS: dict[str, str] = {
     "selectors": "waits on sockets that are already open; no file access",
     "shlex": "string quoting",
     "socket": "network, not files (adbwire/adb.py only, see the test of that name)",
+    "struct": "packs numbers into bytes and back; no file access",
     "subprocess": (
         "starts processes, not files (adbwire/adb.py only, and the process guard)"
     ),

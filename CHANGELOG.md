@@ -11,6 +11,9 @@ release may change the API.
 
 - `adbwire.wire`: the rules of the adb server's protocol without a connection, for
   code that talks to the server in its own way ([protocol.md](docs/protocol.md)).
+- `adbwire.shellv2`: reads the output, the errors and the exit status of a command
+  apart from each other, also without a connection
+  ([protocol.md](docs/protocol.md#output-errors-and-exit-status)).
 
 ### Fixed
 

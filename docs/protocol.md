@@ -1,13 +1,15 @@
 # Talking to the adb server in your own way
 
 `adbwire.wire` has the rules of the adb server's protocol, for code with a
-connection of its own, for example with asyncio. Nothing in it opens a connection
-or waits. `AdbClient` follows the same rules.
+connection of its own, for example with asyncio. `adbwire.shellv2` reads what a
+command sends with the shell protocol v2. Nothing in them opens a connection or
+waits. `AdbClient` uses `adbwire.wire` itself, but not the shell protocol v2.
 
 - [An example](#an-example)
 - [What is there](#what-is-there)
 - [Errors](#errors)
 - [What is not checked](#what-is-not-checked)
+- [Output, errors and exit status](#output-errors-and-exit-status)
 
 ## An example
 
@@ -94,3 +96,66 @@ characters. Take it from the device list, but not
   [`False`](devices.md#serials-that-cannot-be-trusted).
 
 The limit of 65535 bytes is checked by `encode_request()`, for the whole request.
+
+## Output, errors and exit status
+
+`shell()` and `exec_out()` of `AdbClient` do not return the exit status of a command. The
+shell protocol v2 does, and it keeps the error output apart. `adbwire.shellv2` reads it.
+
+The device needs the feature `SHELL_V2`: look for it in what `parse_features()` returns.
+
+With `read_exact()` from [the example above](#an-example) and a serial from the device
+list:
+
+```python
+from adbwire.shellv2 import (
+    CLOSE_STDIN,
+    ShellV2Decoder,
+    collect_events,
+    shell_request,
+)
+from adbwire.wire import transport_request
+
+
+def run(serial, command):
+    decoder, partial, events, status = ShellV2Decoder(), bytearray(), [], None
+    with (
+        socket.create_connection(("127.0.0.1", 5037), timeout=10) as sock,
+        sock.makefile("rb") as answer,
+    ):
+        for request, device in (
+            (transport_request(serial), serial),
+            (shell_request(command), None),
+        ):
+            sock.sendall(encode_request(request))
+            if not parse_status(read_exact(answer, 4)):
+                text = read_exact(answer, parse_length(read_exact(answer, 4)))
+                raise refusal(request, text.decode("utf-8", "replace"), device)
+        sock.sendall(CLOSE_STDIN)
+        while status is None and (data := answer.read1(65536)):
+            status, error = collect_events(decoder, data, partial, events)
+            if status is None and error is not None:
+                raise error
+    return status, events
+```
+
+`events` is a list such as `[("stdout", b"..."), ("stderr", b"...")]`. A status of `None`
+means that the connection ended before the command did.
+
+| Name | What it does |
+| --- | --- |
+| `SHELL_V2` | the feature that the device needs |
+| `shell_request()` | runs a command, on a connection where the device is selected |
+| `CLOSE_STDIN` | sent first, it closes the input of the command |
+| `ShellV2Decoder` | `feed()` takes the bytes of one read, in any split; `receiving` names the output of which only a part has arrived |
+| `collect_events()` | gives whole packets |
+| `collect_parts()` | gives the output as it arrives |
+| `MAX_SHELL_PACKET` | the longest packet that is accepted: 16 MiB |
+
+- An error of the protocol is returned and not raised, beside the output that came before
+  it. `details["reason"]` is `"empty_exit_packet"`, `"packet_too_long"` or
+  `"data_after_exit"`.
+- `"data_after_exit"` can come together with an exit status. The status is valid.
+- Nothing limits the whole output. Count it yourself when a command can print without end.
+- `"data_after_exit"` comes also for each further read, so stop reading at a status or an
+  error.

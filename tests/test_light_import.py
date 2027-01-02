@@ -36,6 +36,7 @@ USED = frozenset(
         "selectors",
         "shlex",
         "socket",
+        "struct",
         "subprocess",
         "sys",
         "time",

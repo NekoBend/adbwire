@@ -36,6 +36,7 @@ MODULES = (
     "adbwire.packagename",
     "adbwire.pin",
     "adbwire.select",
+    "adbwire.shellv2",
     "adbwire.state",
     "adbwire.wire",
 )

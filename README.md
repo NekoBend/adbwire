@@ -121,7 +121,8 @@ except AdbwireError as error:
 ## Requirements
 
 - Python 3.12 or newer, and no other Python package. CI tests Linux and
-  Windows with Python 3.12, 3.13 and 3.14, not macOS.
+  Windows with Python 3.12 to 3.15, not macOS. The free-threaded builds 3.14t and
+  3.15t are tried there, but not promised.
 - An adb server that sees a device or an emulator. Tried once with adb 37.0.1 and
   an Android 16 emulator; the tests use a fake server. Physical devices are
   untested.

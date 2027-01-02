@@ -114,6 +114,9 @@ REFUSALS = [
     ("device 'LAB' not found", DeviceNotFoundError, NOT_FOUND),
     ("no devices/emulators found", DeviceNotFoundError, NOT_FOUND),
     ("no device with transport id '7'", DeviceNotFoundError, NOT_FOUND),
+    ("no devices found", DeviceNotFoundError, NOT_FOUND),
+    ("device not found", DeviceNotFoundError, NOT_FOUND),
+    ("device 'a\nb' not found", DeviceNotFoundError, NOT_FOUND),
     ("device offline", DeviceOfflineError, OFFLINE),
     ("device offline (transport offline)", DeviceOfflineError, OFFLINE),
     (
@@ -129,7 +132,14 @@ REFUSALS = [
             "device still authorizing",
             "device still connecting",
             "more than one device/emulator",
+            "more than one device with serial offline",
+            "no emulators found",
             "closed",
+            # About something else than the device.
+            "listener 'tcp:5000' not found",
+            "service 'x' not found",
+            "the other device offline",
+            "cannot read: unauthorized",
             "",
         )
     ),
@@ -196,10 +206,10 @@ def test_a_refusal_takes_a_subclass_of_str_for_what_it_is() -> None:
 def test_only_the_choice_of_the_device_can_say_that_it_is_missing(fake_adb) -> None:
     fake_adb.add_device("LAB")
     client = AdbClient(ServerAddress("127.0.0.1", fake_adb.port), start_server=False)
-    fake_adb.fail_request("shell:true", "file not found")
+    fake_adb.fail_request("shell:true", "device not found")
     with pytest.raises(AdbError):
         client.shell("LAB", "true")
-    fake_adb.fail_request("host:transport:LAB", "file not found")
+    fake_adb.fail_request("host:transport:LAB", "device not found")
     with pytest.raises(DeviceNotFoundError):
         client.shell("LAB", "true")
 

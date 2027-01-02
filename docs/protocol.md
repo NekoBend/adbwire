@@ -81,10 +81,17 @@ After `transport_request()` nothing follows the `OKAY`.
 `DeviceNotFoundError`, `DeviceOfflineError` or `DeviceUnauthorizedError` when the text
 says so, else `AdbError`. The text is in `details["message"]`, unchanged.
 
-adb has no code for the kind of a refusal. It is read from words such as "not found",
-so an unusual text can give another kind than you expect. Pass the serial for a request
-that selects or names a device, and leave it out for a service on a device that is
-selected already: its "file not found" would read as a missing device.
+adb has no code for the kind of a refusal. It is read from how the text begins:
+
+| The text begins with | Error |
+| --- | --- |
+| `device '...' not found`, `device not found`, `no device` | `DeviceNotFoundError` |
+| `device unauthorized` | `DeviceUnauthorizedError` |
+| `device offline` | `DeviceOfflineError` |
+| anything else, such as `device still authorizing` or `closed` | `AdbError` |
+
+Pass the serial for a request that selects or names a device, and leave it out for a
+service on a device that is selected already.
 
 ## What is not checked
 

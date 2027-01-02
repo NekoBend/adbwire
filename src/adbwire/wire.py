@@ -42,6 +42,13 @@ DEVICES_REQUEST: Final = "host:devices-l"
 
 _MAX_REQUEST: Final = 0xFFFF
 _HEX4 = re.compile(rb"[0-9a-fA-F]{4}")
+# How the texts begin that adb answers when it cannot give the device. Older
+# versions do not name the serial.
+_NOT_FOUND = re.compile(
+    r"device +(?:'.*' +)?not found|no device", re.DOTALL | re.IGNORECASE
+)
+_UNAUTHORIZED = re.compile(r"device +unauthorized", re.IGNORECASE)
+_OFFLINE = re.compile(r"device +offline", re.IGNORECASE)
 
 
 def _plain_text(value: object, name: str) -> str:
@@ -120,9 +127,9 @@ def refusal(request: str, message: str, serial: str | None = None) -> AdbwireErr
     `DeviceUnauthorizedError` or `DeviceOfflineError`. Every other text, and
     each one without `serial`, gives `AdbError`.
 
-    The kind is read from the words of `message`, for adb has no code for it.
+    The kind is read from how `message` begins, for adb has no code for it.
     Leave `serial` out for a service on a device that is selected already: its
-    "file not found" would read as a missing device.
+    text is not about the choice of the device.
 
     Raises:
         TypeError: An argument is not a string (`serial` may be None).
@@ -131,15 +138,14 @@ def refusal(request: str, message: str, serial: str | None = None) -> AdbwireErr
     message = _plain_text(message, "message")
     if serial is not None:
         serial = _plain_text(serial, "serial")
-        lowered = message.lower()
         details = {"serial": serial, "message": message}
-        if "not found" in lowered or "no device" in lowered:
+        if _NOT_FOUND.match(message):
             return DeviceNotFoundError(f"device {serial!r} not found", details=details)
-        if "unauthorized" in lowered:
+        if _UNAUTHORIZED.match(message):
             return DeviceUnauthorizedError(
                 f"device {serial!r} is unauthorized", details=details
             )
-        if "offline" in lowered:
+        if _OFFLINE.match(message):
             return DeviceOfflineError(f"device {serial!r} is offline", details=details)
     return AdbError(
         f"adb server refused the request: {_shown(message)}",

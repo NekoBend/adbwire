@@ -85,7 +85,10 @@ def encode_request(request: str) -> bytes:
     """
     payload = _plain_text(request, "request").encode("utf-8")
     if len(payload) > _MAX_REQUEST:
-        msg = "request is too long for the adb protocol"
+        msg = (
+            f"request is too long for the adb protocol: {len(payload)} bytes,"
+            f" at most {_MAX_REQUEST}"
+        )
         raise ValueError(msg)
     return b"%04x" % len(payload) + payload
 

@@ -70,6 +70,14 @@ def test_a_request_that_cannot_be_sent_is_refused(text: str) -> None:
         encode_request(text)
 
 
+def test_a_request_that_is_too_long_names_its_length_and_the_limit() -> None:
+    with pytest.raises(ValueError, match="too long") as caught:
+        encode_request("x" * 0x10000)
+    assert str(caught.value) == (
+        "request is too long for the adb protocol: 65536 bytes, at most 65535"
+    )
+
+
 @pytest.mark.parametrize("make", [encode_request, transport_request, features_request])
 @pytest.mark.parametrize("value", [b"x", None, 7])
 def test_what_is_no_string_is_refused(make, value: object) -> None:

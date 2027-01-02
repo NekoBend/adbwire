@@ -21,6 +21,7 @@ release may change the API.
   begins. Another refusal that holds "not found", "offline" or "unauthorized" somewhere
   no longer reads as a missing, offline or unauthorized device
   ([protocol.md](docs/protocol.md#errors)).
+- The error of a request that is too long names its length and the limit.
 
 ### Fixed
 

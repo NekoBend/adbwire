@@ -15,6 +15,14 @@ release may change the API.
   apart from each other, also without a connection
   ([protocol.md](docs/protocol.md#output-errors-and-exit-status)).
 
+### Changed
+
+- What the adb server says when it cannot give a device is read from how its text
+  begins. Another refusal that holds "not found", "offline" or "unauthorized" somewhere
+  no longer reads as a missing, offline or unauthorized device
+  ([protocol.md](docs/protocol.md#errors)).
+- The error of a request that is too long names its length and the limit.
+
 ### Fixed
 
 - A line of the device list that begins with a space, or with `(no serial number)` and

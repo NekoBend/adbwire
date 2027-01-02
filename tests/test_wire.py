@@ -15,6 +15,7 @@ from adbwire.errors import (
 )
 from adbwire.wire import (
     DEVICES_REQUEST,
+    MAX_REQUEST,
     encode_request,
     features_request,
     parse_features,
@@ -70,6 +71,16 @@ def test_a_request_that_cannot_be_sent_is_refused(text: str) -> None:
         encode_request(text)
 
 
+def test_a_request_that_is_too_long_names_its_length_and_the_limit() -> None:
+    with pytest.raises(ValueError, match="too long") as caught:
+        encode_request("x" * 0x10000)
+    assert str(caught.value) == (
+        "request is too long for the adb protocol: 65536 bytes, at most 65535"
+    )
+    with pytest.raises(ValueError, match="65538 bytes, at most 65535"):
+        encode_request("\u3042" * 21846)  # counted as UTF-8
+
+
 @pytest.mark.parametrize("make", [encode_request, transport_request, features_request])
 @pytest.mark.parametrize("value", [b"x", None, 7])
 def test_what_is_no_string_is_refused(make, value: object) -> None:
@@ -91,7 +102,7 @@ def test_a_length_is_four_hexadecimal_digits(raw: bytes, length: int) -> None:
 def test_any_other_length_is_an_error(raw: bytes) -> None:
     with pytest.raises(AdbError, match="invalid length") as caught:
         parse_length(raw)
-    assert caught.value.details == {"reason": "invalid_length", "length": raw.hex()}
+    assert caught.value.details == {"reason": "invalid_length", "raw": raw.hex()}
 
 
 def test_the_two_statuses() -> None:
@@ -103,7 +114,7 @@ def test_the_two_statuses() -> None:
 def test_any_other_status_is_an_error(raw: bytes) -> None:
     with pytest.raises(AdbError, match="unknown status") as caught:
         parse_status(raw)
-    assert caught.value.details == {"reason": "invalid_status", "status": raw.hex()}
+    assert caught.value.details == {"reason": "invalid_status", "raw": raw.hex()}
 
 
 NOT_FOUND = "device 'LAB' not found"
@@ -114,6 +125,9 @@ REFUSALS = [
     ("device 'LAB' not found", DeviceNotFoundError, NOT_FOUND),
     ("no devices/emulators found", DeviceNotFoundError, NOT_FOUND),
     ("no device with transport id '7'", DeviceNotFoundError, NOT_FOUND),
+    ("no devices found", DeviceNotFoundError, NOT_FOUND),
+    ("device not found", DeviceNotFoundError, NOT_FOUND),
+    ("device 'a\nb' not found", DeviceNotFoundError, NOT_FOUND),
     ("device offline", DeviceOfflineError, OFFLINE),
     ("device offline (transport offline)", DeviceOfflineError, OFFLINE),
     (
@@ -129,7 +143,14 @@ REFUSALS = [
             "device still authorizing",
             "device still connecting",
             "more than one device/emulator",
+            "more than one device with serial offline",
+            "no emulators found",
             "closed",
+            # About something else than the device.
+            "listener 'tcp:5000' not found",
+            "service 'x' not found",
+            "the other device offline",
+            "cannot read: unauthorized",
             "",
         )
     ),
@@ -196,16 +217,17 @@ def test_a_refusal_takes_a_subclass_of_str_for_what_it_is() -> None:
 def test_only_the_choice_of_the_device_can_say_that_it_is_missing(fake_adb) -> None:
     fake_adb.add_device("LAB")
     client = AdbClient(ServerAddress("127.0.0.1", fake_adb.port), start_server=False)
-    fake_adb.fail_request("shell:true", "file not found")
+    fake_adb.fail_request("shell:true", "device not found")
     with pytest.raises(AdbError):
         client.shell("LAB", "true")
-    fake_adb.fail_request("host:transport:LAB", "file not found")
+    fake_adb.fail_request("host:transport:LAB", "device not found")
     with pytest.raises(DeviceNotFoundError):
         client.shell("LAB", "true")
 
 
 def test_the_requests() -> None:
     assert DEVICES_REQUEST == "host:devices-l"
+    assert MAX_REQUEST == 65535
     assert transport_request("LAB:5555") == "host:transport:LAB:5555"
     assert features_request("LAB:5555") == "host-serial:LAB:5555:features"
     assert transport_request(Loud("LAB")) == "host:transport:LAB"

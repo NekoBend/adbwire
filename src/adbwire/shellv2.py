@@ -25,6 +25,8 @@ __all__ = [
     "CLOSE_STDIN",
     "MAX_SHELL_PACKET",
     "SHELL_V2",
+    "ShellEvent",
+    "ShellPiece",
     "ShellV2Decoder",
     "collect_events",
     "collect_parts",
@@ -32,8 +34,11 @@ __all__ = [
 ]
 
 type _Output = Literal["stdout", "stderr"]
-type _Event = tuple[_Output, bytes]
-type _Piece = tuple[_Output, memoryview, bool]
+# What `collect_events` and `collect_parts` give: which output, and its bytes.
+type ShellEvent = tuple[_Output, bytes]
+# What `ShellV2Decoder.feed` gives: which output, a view of its bytes, and
+# whether they end their packet.
+type ShellPiece = tuple[_Output, memoryview, bool]
 
 # The feature of a device that understands `shell_request`.
 SHELL_V2: Final = "shell_v2"
@@ -101,7 +106,7 @@ class ShellV2Decoder:
         self._status: int | None = None
         self._done = False
 
-    def feed(self, data: bytes) -> tuple[list[_Piece], int | None, AdbError | None]:
+    def feed(self, data: bytes) -> tuple[list[ShellPiece], int | None, AdbError | None]:
         """Decode `data`, the bytes of one read.
 
         Returns three values:
@@ -122,7 +127,7 @@ class ShellV2Decoder:
         After the exit status or an error, all further data gives the error
         ``"data_after_exit"``.
         """
-        pieces: list[_Piece] = []
+        pieces: list[ShellPiece] = []
         size = len(data)
         if self._done and size:
             return pieces, None, _after_exit()
@@ -179,7 +184,7 @@ def collect_events(
     decoder: ShellV2Decoder,
     data: bytes,
     partial: bytearray,
-    pending: MutableSequence[_Event],
+    pending: MutableSequence[ShellEvent],
 ) -> tuple[int | None, AdbError | None]:
     """Decode one read, and add each output packet that is complete to
     `pending` as ``(kind, payload)``. Empty ones are left out.
@@ -204,7 +209,7 @@ def collect_events(
 
 
 def collect_parts(
-    decoder: ShellV2Decoder, data: bytes, pending: MutableSequence[_Event]
+    decoder: ShellV2Decoder, data: bytes, pending: MutableSequence[ShellEvent]
 ) -> tuple[int | None, AdbError | None]:
     """Decode one read, and add the output in it to `pending` at once, as
     ``(kind, payload)``, also when its packet is not complete.

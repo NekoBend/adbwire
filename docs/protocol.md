@@ -58,6 +58,7 @@ for info in parse_devices(text):
 | Name | What it does |
 | --- | --- |
 | `encode_request()` | the bytes that send a request |
+| `MAX_REQUEST` | the longest request: 65535 bytes |
 | `parse_status()` | `OKAY` is `True`, `FAIL` is `False` |
 | `parse_length()` | the length in front of a text or an answer |
 | `refusal()` | the error for the text of a `FAIL` |
@@ -72,8 +73,8 @@ After `transport_request()` nothing follows the `OKAY`.
 
 | Case | Error |
 | --- | --- |
-| a status that is neither `OKAY` nor `FAIL` | `AdbError`, `details["reason"]` is `"invalid_status"` |
-| a length that is not four hexadecimal digits | `AdbError`, `details["reason"]` is `"invalid_length"` |
+| a status that is neither `OKAY` nor `FAIL` | `AdbError`, `details["reason"]` is `"invalid_status"`, `details["raw"]` has the bytes in hexadecimal |
+| a length that is not four hexadecimal digits | `AdbError`, `details["reason"]` is `"invalid_length"`, `details["raw"]` as above |
 | a request over 65535 bytes, or one that cannot be written as UTF-8 | `ValueError` |
 | a request, a serial (`None` is fine in `refusal()`) or the text for `refusal()` that is not a `str` | `TypeError` |
 
@@ -81,10 +82,19 @@ After `transport_request()` nothing follows the `OKAY`.
 `DeviceNotFoundError`, `DeviceOfflineError` or `DeviceUnauthorizedError` when the text
 says so, else `AdbError`. The text is in `details["message"]`, unchanged.
 
-adb has no code for the kind of a refusal. It is read from words such as "not found",
-so an unusual text can give another kind than you expect. Pass the serial for a request
-that selects or names a device, and leave it out for a service on a device that is
-selected already: its "file not found" would read as a missing device.
+adb has no code for the kind of a refusal. It is read from how the text begins. Upper
+and lower case count as the same there, and several spaces behind the word `device` as
+one:
+
+| The text begins with | Error |
+| --- | --- |
+| `device '...' not found`, `device not found`, `no device` | `DeviceNotFoundError` |
+| `device unauthorized` | `DeviceUnauthorizedError` |
+| `device offline` | `DeviceOfflineError` |
+| anything else, such as `device still authorizing` or `closed` | `AdbError` |
+
+Pass the serial for a request that selects or names a device, and leave it out for a
+service on a device that is selected already.
 
 ## What is not checked
 
@@ -95,7 +105,7 @@ characters. Take it from the device list, but not
 - a serial whose `serial_exact` is
   [`False`](devices.md#serials-that-cannot-be-trusted).
 
-The limit of 65535 bytes is checked by `encode_request()`, for the whole request.
+`MAX_REQUEST` is checked by `encode_request()`, for the whole request.
 
 ## Output, errors and exit status
 
@@ -154,6 +164,8 @@ example then leaves out the output of a packet that was cut: it is in `partial`,
 | `ShellV2Decoder` | `feed()` takes the bytes of one read, in any split; `receiving` names the output of which only a part has arrived |
 | `collect_events()` | gives whole packets |
 | `collect_parts()` | gives the output as it arrives |
+| `ShellEvent` | the type of what the collectors give: `("stdout" or "stderr", bytes)` |
+| `ShellPiece` | the type of what `feed()` gives: `("stdout" or "stderr", memoryview, whether its packet ends)` |
 | `MAX_SHELL_PACKET` | the longest packet that is accepted: 16 MiB |
 
 - An error of the protocol is returned and not raised, beside the output that came before

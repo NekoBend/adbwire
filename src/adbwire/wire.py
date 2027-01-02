@@ -28,6 +28,7 @@ from adbwire.failure import _shown
 
 __all__ = [
     "DEVICES_REQUEST",
+    "MAX_REQUEST",
     "encode_request",
     "features_request",
     "parse_features",
@@ -40,8 +41,16 @@ __all__ = [
 # The request for the device list; `adbwire.adb.parse_devices` reads its answer.
 DEVICES_REQUEST: Final = "host:devices-l"
 
-_MAX_REQUEST: Final = 0xFFFF
+# The longest request, in bytes as UTF-8: its length has four digits.
+MAX_REQUEST: Final = 0xFFFF
 _HEX4 = re.compile(rb"[0-9a-fA-F]{4}")
+# How the texts begin that adb answers when it cannot give the device. Older
+# versions do not name the serial.
+_NOT_FOUND = re.compile(
+    r"device +(?:'.*' +)?not found|no device", re.DOTALL | re.IGNORECASE
+)
+_UNAUTHORIZED = re.compile(r"device +unauthorized", re.IGNORECASE)
+_OFFLINE = re.compile(r"device +offline", re.IGNORECASE)
 
 
 def _plain_text(value: object, name: str) -> str:
@@ -73,12 +82,15 @@ def encode_request(request: str) -> bytes:
 
     Raises:
         TypeError: `request` is not a string.
-        ValueError: It is longer than 65535 bytes, or not all of it can be
+        ValueError: It is longer than `MAX_REQUEST` bytes, or not all of it can be
             written as UTF-8.
     """
     payload = _plain_text(request, "request").encode("utf-8")
-    if len(payload) > _MAX_REQUEST:
-        msg = "request is too long for the adb protocol"
+    if len(payload) > MAX_REQUEST:
+        msg = (
+            f"request is too long for the adb protocol: {len(payload)} bytes,"
+            f" at most {MAX_REQUEST}"
+        )
         raise ValueError(msg)
     return b"%04x" % len(payload) + payload
 
@@ -88,12 +100,12 @@ def parse_length(raw: bytes) -> int:
 
     Raises:
         AdbError: `raw` is anything else. ``details`` has ``reason``
-            ``"invalid_length"`` and the bytes, in hexadecimal, as ``length``.
+            ``"invalid_length"`` and the bytes, in hexadecimal, as ``raw``.
     """
     length = _parse_hex4(raw)
     if length is None:
         msg = "adb server sent an invalid length"
-        raise AdbError(msg, details={"reason": "invalid_length", "length": raw.hex()})
+        raise AdbError(msg, details={"reason": "invalid_length", "raw": raw.hex()})
     return length
 
 
@@ -102,12 +114,12 @@ def parse_status(raw: bytes) -> bool:
 
     Raises:
         AdbError: `raw` is anything else. ``details`` has ``reason``
-            ``"invalid_status"`` and the bytes, in hexadecimal, as ``status``.
+            ``"invalid_status"`` and the bytes, in hexadecimal, as ``raw``.
     """
     okay = _is_okay(raw)
     if okay is None:
         msg = "adb server sent an unknown status"
-        raise AdbError(msg, details={"reason": "invalid_status", "status": raw.hex()})
+        raise AdbError(msg, details={"reason": "invalid_status", "raw": raw.hex()})
     return okay
 
 
@@ -120,9 +132,9 @@ def refusal(request: str, message: str, serial: str | None = None) -> AdbwireErr
     `DeviceUnauthorizedError` or `DeviceOfflineError`. Every other text, and
     each one without `serial`, gives `AdbError`.
 
-    The kind is read from the words of `message`, for adb has no code for it.
+    The kind is read from how `message` begins, for adb has no code for it.
     Leave `serial` out for a service on a device that is selected already: its
-    "file not found" would read as a missing device.
+    text is not about the choice of the device.
 
     Raises:
         TypeError: An argument is not a string (`serial` may be None).
@@ -131,15 +143,14 @@ def refusal(request: str, message: str, serial: str | None = None) -> AdbwireErr
     message = _plain_text(message, "message")
     if serial is not None:
         serial = _plain_text(serial, "serial")
-        lowered = message.lower()
         details = {"serial": serial, "message": message}
-        if "not found" in lowered or "no device" in lowered:
+        if _NOT_FOUND.match(message):
             return DeviceNotFoundError(f"device {serial!r} not found", details=details)
-        if "unauthorized" in lowered:
+        if _UNAUTHORIZED.match(message):
             return DeviceUnauthorizedError(
                 f"device {serial!r} is unauthorized", details=details
             )
-        if "offline" in lowered:
+        if _OFFLINE.match(message):
             return DeviceOfflineError(f"device {serial!r} is offline", details=details)
     return AdbError(
         f"adb server refused the request: {_shown(message)}",

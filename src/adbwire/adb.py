@@ -26,16 +26,26 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, NamedTuple
 
+# The errors that only `adbwire.wire` raises can be imported from here too.
 from adbwire.errors import (
     AdbError,
     AdbServerUnavailableError,
     AdbVariableError,
-    AdbwireError,
-    DeviceNotFoundError,
-    DeviceOfflineError,
-    DeviceUnauthorizedError,
+    AdbwireError,  # noqa: F401
+    DeviceNotFoundError,  # noqa: F401
+    DeviceOfflineError,  # noqa: F401
+    DeviceUnauthorizedError,  # noqa: F401
 )
 from adbwire.failure import _escaped, _shown
+from adbwire.wire import (
+    DEVICES_REQUEST,
+    _is_okay,
+    _parse_hex4,
+    _plain_text,
+    encode_request,
+    refusal,
+    transport_request,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -84,7 +94,6 @@ MAX_STREAM_LINE: Final = 4096
 # details["reason"] of an `ExecStream` whose connection was reset or aborted.
 STREAM_RESET: Final = "stream_reset"
 
-_HEX4 = re.compile(rb"[0-9a-fA-F]{4}")
 # A token such as ``model:Pixel`` or ``some_future_key:x`` starts the fields
 # of a ``devices -l`` line. The bracketed URL in a "no permissions" state
 # starts with ``[`` and so never matches.
@@ -638,10 +647,6 @@ def quote_args(*args: str) -> str:
     return shlex.join(args)
 
 
-def _parse_hex4(raw: bytes) -> int | None:
-    return int(raw, 16) if _HEX4.fullmatch(raw) else None
-
-
 # Seconds up to which a timeout is plainly one that every system accepts.
 _PLAIN_TIMEOUT: Final = 1_000_000
 
@@ -901,29 +906,6 @@ def _read_length_prefixed(sock: socket.socket, request: str) -> bytes:
     return _read_exact(sock, length, request)
 
 
-def _plain_text(value: object, name: str) -> str:
-    """`value` as a plain str, or `TypeError` when it is no string.
-
-    Sent through an f-string as it is, ``b"x"`` would become ``b'x'``, and a
-    str subclass could write itself another way.
-    """
-    # type() and not isinstance(): an object may claim another class.
-    if not issubclass(type(value), str):
-        msg = f"{name} must be a string, not {type(value).__name__}"
-        raise TypeError(msg)
-    return str.__str__(value)
-
-
-def _encode_request(request: str) -> bytes:
-    """Return the bytes of `request`, or raise `ValueError` when it cannot be
-    sent: it is too long, or not all of it can be written as UTF-8."""
-    payload = request.encode("utf-8")
-    if len(payload) > 0xFFFF:
-        msg = "request is too long for the adb protocol"
-        raise ValueError(msg)
-    return payload
-
-
 def _send_request(sock: socket.socket, request: str) -> str | None:
     """Send `request` and read the status.
 
@@ -933,41 +915,20 @@ def _send_request(sock: socket.socket, request: str) -> str | None:
     Raises:
         AdbError: The status is unknown or the exchange broke.
     """
-    payload = _encode_request(request)
+    data = encode_request(request)
     try:
-        sock.sendall(f"{len(payload):04x}".encode("ascii") + payload)
+        sock.sendall(data)
     except OSError as exc:
         msg = f"sending to the adb server failed: {exc}"
         raise AdbError(msg, details={"request": request}) from exc
     status = _read_exact(sock, 4, request)
-    if status == b"OKAY":
+    okay = _is_okay(status)
+    if okay:
         return None
-    if status == b"FAIL":
+    if okay is False:
         return _read_length_prefixed(sock, request).decode("utf-8", "replace")
     msg = "adb server sent an unknown status"
     raise AdbError(msg, details={"request": request, "status": status.hex()})
-
-
-def _fail(request: str, message: str) -> AdbError:
-    return AdbError(
-        f"adb server refused the request: {_shown(message)}",
-        details={"request": request, "message": message},
-    )
-
-
-def _transport_error(serial: str, message: str, request: str) -> AdbwireError:
-    """The error of a refused `request` that selects the device."""
-    lowered = message.lower()
-    details = {"serial": serial, "message": message}
-    if "not found" in lowered or "no device" in lowered:
-        return DeviceNotFoundError(f"device {serial!r} not found", details=details)
-    if "unauthorized" in lowered:
-        return DeviceUnauthorizedError(
-            f"device {serial!r} is unauthorized", details=details
-        )
-    if "offline" in lowered:
-        return DeviceOfflineError(f"device {serial!r} is offline", details=details)
-    return _fail(request, message)
 
 
 class ExecStream:
@@ -1211,7 +1172,7 @@ class AdbClient:
 
     def devices(self) -> list[DeviceInfo]:
         """List the devices the server knows (``host:devices-l``)."""
-        return parse_devices(self._host_query("host:devices-l"))
+        return parse_devices(self._host_query(DEVICES_REQUEST))
 
     def shell(
         self,
@@ -1369,13 +1330,13 @@ class AdbClient:
             sock.until = time.perf_counter() + self._timeout
             message = _send_request(sock, request)
             if message is not None:
-                raise _fail(request, message)
+                raise refusal(request, message)
             return _read_length_prefixed(sock, request)
 
     @staticmethod
     def _transport_selector(serial: str, transport_id: int | None) -> str:
         if transport_id is None:
-            return f"host:transport:{serial}"
+            return transport_request(serial)
         if isinstance(transport_id, bool) or not isinstance(transport_id, int):
             msg = f"transport_id must be an int, not {type(transport_id).__name__}"
             raise TypeError(msg)
@@ -1394,18 +1355,18 @@ class AdbClient:
         """
         serial = _plain_text(serial, "serial")  # errors name it as it is sent
         selector = self._transport_selector(serial, transport_id)
-        _encode_request(selector)
-        _encode_request(service)
+        encode_request(selector)
+        encode_request(service)
         sock = self._connect()
         try:
             message = _send_request(sock, selector)
             if message is not None:
-                raise _transport_error(serial, message, selector)
+                raise refusal(selector, message, serial)
             if before_send is not None:
                 before_send()  # the last check, on the selected connection
             message = _send_request(sock, service)
             if message is not None:
-                raise _fail(service, message)
+                raise refusal(service, message)
         except BaseException:
             sock.close()
             raise
@@ -1426,8 +1387,8 @@ class AdbClient:
         # after the request would look as if nothing had been sent.
         serial = _plain_text(serial, "serial")  # errors name it as it is sent
         selector = self._transport_selector(serial, transport_id)
-        _encode_request(selector)
-        _encode_request(service)
+        encode_request(selector)
+        encode_request(service)
         if read_timeout is not None:
             self._check_timeout(read_timeout)
         with self._connect(no_start=no_start) as sock:
@@ -1435,12 +1396,12 @@ class AdbClient:
                 sock.until = time.perf_counter() + self._timeout
             message = _send_request(sock, selector)
             if message is not None:
-                raise _transport_error(serial, message, selector)
+                raise refusal(selector, message, serial)
             if before_send is not None:
                 before_send()  # the last check, on the selected connection
             message = _send_request(sock, service)
             if message is not None:
-                raise _fail(service, message)
+                raise refusal(service, message)
             if read_timeout is not None:
                 sock.settimeout(read_timeout)
             return _read_to_eof(sock, service, max_output)

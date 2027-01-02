@@ -74,6 +74,14 @@ SOURCE = (
     "adbwire.select.parse_identity",
     "adbwire.select.select_device",
     "adbwire.state._DeviceState",
+    "adbwire.wire.DEVICES_REQUEST",
+    "adbwire.wire.encode_request",
+    "adbwire.wire.features_request",
+    "adbwire.wire.parse_features",
+    "adbwire.wire.parse_length",
+    "adbwire.wire.parse_status",
+    "adbwire.wire.refusal",
+    "adbwire.wire.transport_request",
 )
 # Used only by the tools' tests: values they patch, seams they reach, and the
 # paths their table of moved names looks up (tests/test_old_names.py).

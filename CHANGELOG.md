@@ -7,6 +7,11 @@ release may change the API.
 
 ## [Unreleased]
 
+### Added
+
+- `adbwire.wire`: the rules of the adb server's protocol without a connection, for
+  code that talks to the server in its own way ([protocol.md](docs/protocol.md)).
+
 ### Fixed
 
 - A line of the device list that begins with a space, or with `(no serial number)` and

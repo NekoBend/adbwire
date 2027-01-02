@@ -14,7 +14,16 @@ import typing
 
 import pytest
 
-MODULES = ("adb", "errors", "failure", "packagename", "pin", "select", "state")
+MODULES = (
+    "adb",
+    "errors",
+    "failure",
+    "packagename",
+    "pin",
+    "select",
+    "state",
+    "wire",
+)
 # Internal, but the tools' Device classes get their methods from them.
 BASES = {"_DeviceState", "_PinMixin"}
 
@@ -57,6 +66,7 @@ def test_the_main_names_are_among_them() -> None:
         "pin._PinMixin.set_pin_watch",
         "select.select_device",
         "state._DeviceState",
+        "wire.refusal",
     } <= {name for name, _ in CALLABLES}
 
 

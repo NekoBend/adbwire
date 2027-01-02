@@ -58,6 +58,7 @@ for info in parse_devices(text):
 | Name | What it does |
 | --- | --- |
 | `encode_request()` | the bytes that send a request |
+| `MAX_REQUEST` | the longest request: 65535 bytes |
 | `parse_status()` | `OKAY` is `True`, `FAIL` is `False` |
 | `parse_length()` | the length in front of a text or an answer |
 | `refusal()` | the error for the text of a `FAIL` |
@@ -102,7 +103,7 @@ characters. Take it from the device list, but not
 - a serial whose `serial_exact` is
   [`False`](devices.md#serials-that-cannot-be-trusted).
 
-The limit of 65535 bytes is checked by `encode_request()`, for the whole request.
+`MAX_REQUEST` is checked by `encode_request()`, for the whole request.
 
 ## Output, errors and exit status
 

@@ -15,6 +15,7 @@ from adbwire.errors import (
 )
 from adbwire.wire import (
     DEVICES_REQUEST,
+    MAX_REQUEST,
     encode_request,
     features_request,
     parse_features,
@@ -224,6 +225,7 @@ def test_only_the_choice_of_the_device_can_say_that_it_is_missing(fake_adb) -> N
 
 def test_the_requests() -> None:
     assert DEVICES_REQUEST == "host:devices-l"
+    assert MAX_REQUEST == 65535
     assert transport_request("LAB:5555") == "host:transport:LAB:5555"
     assert features_request("LAB:5555") == "host-serial:LAB:5555:features"
     assert transport_request(Loud("LAB")) == "host:transport:LAB"

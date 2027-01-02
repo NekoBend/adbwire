@@ -82,6 +82,7 @@ SOURCE = (
     "adbwire.shellv2.shell_request",
     "adbwire.state._DeviceState",
     "adbwire.wire.DEVICES_REQUEST",
+    "adbwire.wire.MAX_REQUEST",
     "adbwire.wire.encode_request",
     "adbwire.wire.features_request",
     "adbwire.wire.parse_features",

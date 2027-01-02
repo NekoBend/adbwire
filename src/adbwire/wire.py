@@ -28,6 +28,7 @@ from adbwire.failure import _shown
 
 __all__ = [
     "DEVICES_REQUEST",
+    "MAX_REQUEST",
     "encode_request",
     "features_request",
     "parse_features",
@@ -40,7 +41,8 @@ __all__ = [
 # The request for the device list; `adbwire.adb.parse_devices` reads its answer.
 DEVICES_REQUEST: Final = "host:devices-l"
 
-_MAX_REQUEST: Final = 0xFFFF
+# The longest request, in bytes as UTF-8: its length has four digits.
+MAX_REQUEST: Final = 0xFFFF
 _HEX4 = re.compile(rb"[0-9a-fA-F]{4}")
 # How the texts begin that adb answers when it cannot give the device. Older
 # versions do not name the serial.
@@ -80,14 +82,14 @@ def encode_request(request: str) -> bytes:
 
     Raises:
         TypeError: `request` is not a string.
-        ValueError: It is longer than 65535 bytes, or not all of it can be
+        ValueError: It is longer than `MAX_REQUEST` bytes, or not all of it can be
             written as UTF-8.
     """
     payload = _plain_text(request, "request").encode("utf-8")
-    if len(payload) > _MAX_REQUEST:
+    if len(payload) > MAX_REQUEST:
         msg = (
             f"request is too long for the adb protocol: {len(payload)} bytes,"
-            f" at most {_MAX_REQUEST}"
+            f" at most {MAX_REQUEST}"
         )
         raise ValueError(msg)
     return b"%04x" % len(payload) + payload

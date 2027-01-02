@@ -77,6 +77,8 @@ def test_a_request_that_is_too_long_names_its_length_and_the_limit() -> None:
     assert str(caught.value) == (
         "request is too long for the adb protocol: 65536 bytes, at most 65535"
     )
+    with pytest.raises(ValueError, match="65538 bytes, at most 65535"):
+        encode_request("\u3042" * 21846)  # counted as UTF-8
 
 
 @pytest.mark.parametrize("make", [encode_request, transport_request, features_request])

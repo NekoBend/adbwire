@@ -82,7 +82,8 @@ After `transport_request()` nothing follows the `OKAY`.
 `DeviceNotFoundError`, `DeviceOfflineError` or `DeviceUnauthorizedError` when the text
 says so, else `AdbError`. The text is in `details["message"]`, unchanged.
 
-adb has no code for the kind of a refusal. It is read from how the text begins:
+adb has no code for the kind of a refusal. It is read from how the text begins. Upper
+and lower case count as the same there, and so do one space and several:
 
 | The text begins with | Error |
 | --- | --- |
@@ -162,7 +163,8 @@ example then leaves out the output of a packet that was cut: it is in `partial`,
 | `ShellV2Decoder` | `feed()` takes the bytes of one read, in any split; `receiving` names the output of which only a part has arrived |
 | `collect_events()` | gives whole packets |
 | `collect_parts()` | gives the output as it arrives |
-| `ShellEvent`, `ShellPiece` | the types of what the collectors and `feed()` give, for annotations |
+| `ShellEvent` | the type of what the collectors give: `("stdout" or "stderr", bytes)` |
+| `ShellPiece` | the type of what `feed()` gives: `("stdout" or "stderr", memoryview, whether its packet ends)` |
 | `MAX_SHELL_PACKET` | the longest packet that is accepted: 16 MiB |
 
 - An error of the protocol is returned and not raised, beside the output that came before

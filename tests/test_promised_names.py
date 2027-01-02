@@ -76,6 +76,8 @@ SOURCE = (
     "adbwire.shellv2.CLOSE_STDIN",
     "adbwire.shellv2.MAX_SHELL_PACKET",
     "adbwire.shellv2.SHELL_V2",
+    "adbwire.shellv2.ShellEvent",
+    "adbwire.shellv2.ShellPiece",
     "adbwire.shellv2.ShellV2Decoder",
     "adbwire.shellv2.collect_events",
     "adbwire.shellv2.collect_parts",

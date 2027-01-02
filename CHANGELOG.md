@@ -7,6 +7,11 @@ release may change the API.
 
 ## [Unreleased]
 
+## [0.1.0a3] - 2027-01-02
+
+Two modules with the rules of adb's protocol, for code that talks to the adb server
+in its own way, and a more exact reading of what the server answers.
+
 ### Added
 
 - `adbwire.wire`: the rules of the adb server's protocol without a connection, for
@@ -26,9 +31,9 @@ release may change the API.
 ### Fixed
 
 - A line of the device list that begins with a space, or with `(no serial number)` and
-  no space behind it, is skipped, and only plain spaces
-  separate the state and the values. Before, such a device could seem to have another
-  serial, or to be ready. No adb is known to print such lines.
+  no space behind it, is skipped, and only plain spaces separate the state and the
+  values. Before, such a device could seem to have another serial, or to be ready. No
+  adb is known to print such lines.
 
 ## [0.1.0a2] - 2026-12-31
 
@@ -76,6 +81,7 @@ The first alpha. The pages under [docs](docs) state the rules and the limits.
 - A device can give a pushed file more rights than asked for
   ([details](docs/requests.md#the-rights-of-a-pushed-file)).
 
-[Unreleased]: https://github.com/NekoBend/adbwire/compare/v0.1.0a2...main
+[Unreleased]: https://github.com/NekoBend/adbwire/compare/v0.1.0a3...main
+[0.1.0a3]: https://github.com/NekoBend/adbwire/releases/tag/v0.1.0a3
 [0.1.0a2]: https://github.com/NekoBend/adbwire/releases/tag/v0.1.0a2
 [0.1.0a1]: https://github.com/NekoBend/adbwire/releases/tag/v0.1.0a1

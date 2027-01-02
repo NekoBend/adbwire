@@ -5,8 +5,8 @@
 Talk to the adb server (Android Debug Bridge) from Python: list devices, run
 commands, push files.
 
-With an adb server running, one device ready and `ANDROID_SERIAL` not set, the
-model name of that device:
+With an adb server running, one device ready that has a serial number, and
+`ANDROID_SERIAL` not set, the model name of that device:
 
 ```python
 from adbwire.adb import AdbClient, resolve_server_address
@@ -26,18 +26,18 @@ print(client.shell(device.serial, "getprop ro.product.model").decode())
 The time is the median of 40 starts on one Linux machine with Python 3.14, late
 in 2026.
 
-**Status: alpha.** The API may change in any later version. This page
-describes version 0.1.0a3.dev0, a development snapshot after 0.1.0a2.
+**Status: alpha.** The API may change in any later version. This is
+version 0.1.0a3.
 
 ## Installation
 
 adbwire is not published on PyPI. Install the latest alpha from GitHub (git is needed):
 
 ```sh
-pip install "git+https://github.com/NekoBend/adbwire.git@v0.1.0a2"
+pip install "git+https://github.com/NekoBend/adbwire.git@v0.1.0a3"
 ```
 
-Without `@v0.1.0a2` you get the newest state instead.
+Without `@v0.1.0a3` you get the newest state instead.
 
 [uiprobe](https://github.com/NekoBend/uiprobe) and the tools built with it use
 adbwire. Before its commit 00e347c of 2026-12-30 uiprobe contained a copy: do not
@@ -136,6 +136,7 @@ except AdbwireError as error:
 | [devices.md](docs/devices.md) | listing and choosing devices, serials |
 | [requests.md](docs/requests.md) | time limits, pushed files, errors, checks of arguments |
 | [pinning.md](docs/pinning.md) | keeping a device object on one device |
+| [protocol.md](docs/protocol.md) | talking to the adb server in your own way |
 | [CHANGELOG.md](CHANGELOG.md) | what changes |
 
 ## Questions and contributions

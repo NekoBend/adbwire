@@ -24,7 +24,8 @@ No ready device, or several with no serial requested, is an error.
 `device_details()` lists the devices too, and asks each ready one for its API
 level and whether it is an emulator. It does not ask one whose serial
 [is not exact](#serials-that-cannot-be-trusted). A value that was not asked for or
-could not be read is `None`; it does not fail the listing.
+could not be read is `None`; it does not fail the listing. A device that does not have
+the property for emulators counts as none, so `False` is no proof.
 
 ## A list that you fetched yourself
 

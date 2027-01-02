@@ -37,6 +37,7 @@ MODULES = (
     "adbwire.pin",
     "adbwire.select",
     "adbwire.state",
+    "adbwire.wire",
 )
 # The tools built on adbwire. They may import adbwire; it must never import
 # them, and its modules import while none of them can be imported.

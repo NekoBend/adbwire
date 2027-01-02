@@ -31,6 +31,7 @@ could not be read is `None`; it does not fail the listing.
 `parse_devices()` reads the answer of the adb server to `host:devices-l`, for code
 that talks to the server in its own way, for example with asyncio. It opens no
 connection. `select_device()` takes its result.
+[protocol.md](protocol.md) shows how to ask for the list.
 
 ```python
 from adbwire.adb import parse_devices

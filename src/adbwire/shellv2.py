@@ -186,9 +186,10 @@ def collect_events(
 
     Output whose packet has not arrived whole waits in `partial`, up to
     `MAX_SHELL_PACKET` bytes: start with an empty one and pass the same at
-    every call. When the connection ends inside such a packet, `partial` has
-    what arrived of it and ``decoder.receiving`` is its kind. When it ends
-    anywhere else, `partial` is empty and ``decoder.receiving`` is None.
+    every call. When the connection ends between the header of such a packet
+    and its end, `partial` has the output that arrived of it and
+    ``decoder.receiving`` is its kind. When it ends anywhere else, `partial` is
+    empty and ``decoder.receiving`` is None.
 
     Returns:
         The exit status and the error, as `ShellV2Decoder.feed`.

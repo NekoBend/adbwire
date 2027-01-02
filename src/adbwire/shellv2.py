@@ -108,9 +108,9 @@ class ShellV2Decoder:
 
         - The output in order, as ``(kind, payload, ends)``. `kind` is
           ``"stdout"`` or ``"stderr"``. `payload` is the part of one packet
-          that lies in `data`: a view of it, not a copy. `ends` says whether it
-          is the last part of its packet. Empty packets and packets of another
-          kind are left out.
+          that lies in `data`: a view of it, not a copy, so keeping it keeps
+          all of `data`. `ends` says whether it is the last part of its packet.
+          Empty packets and packets of another kind are left out.
         - The exit status when `data` completed it, else None.
         - The error that ended the decoding, or None. It is returned and not
           raised, so the output before it is not lost. ``details["reason"]`` is
@@ -148,21 +148,20 @@ class ShellV2Decoder:
                     length, self._remaining = self._remaining, 0
                     return pieces, None, _bad_length(length)
                 continue
-            take = min(self._remaining, size - pos)
-            piece = view[pos : pos + take]
-            pos += take
-            self._remaining -= take
+            end = min(pos + self._remaining, size)
+            self._remaining -= end - pos
             ends = self._remaining == 0
             if self._kind == _STDOUT:
-                pieces.append(("stdout", piece, ends))
+                pieces.append(("stdout", view[pos:end], ends))
             elif self._kind == _STDERR:
-                pieces.append(("stderr", piece, ends))
+                pieces.append(("stderr", view[pos:end], ends))
             elif self._kind == _EXIT:
                 if self._status is None:
-                    self._status = piece[0]
+                    self._status = data[pos]
                 if ends:
                     self._done = True
-                    return pieces, self._status, _after_exit() if pos < size else None
+                    return pieces, self._status, _after_exit() if end < size else None
+            pos = end
         return pieces, None, None
 
     @property
@@ -182,13 +181,14 @@ def collect_events(
     partial: bytearray,
     pending: MutableSequence[_Event],
 ) -> tuple[int | None, AdbError | None]:
-    """Decode one read, and add each packet that is complete to `pending` as
-    ``(kind, payload)``.
+    """Decode one read, and add each output packet that is complete to
+    `pending` as ``(kind, payload)``. Empty ones are left out.
 
-    A packet that has not arrived whole waits in `partial`, up to
+    Output whose packet has not arrived whole waits in `partial`, up to
     `MAX_SHELL_PACKET` bytes: start with an empty one and pass the same at
-    every call. When the connection ends early, `partial` has what arrived of
-    the last packet, and ``decoder.receiving`` its kind.
+    every call. When the connection ends inside such a packet, `partial` has
+    what arrived of it and ``decoder.receiving`` is its kind. When it ends
+    anywhere else, `partial` is empty and ``decoder.receiving`` is None.
 
     Returns:
         The exit status and the error, as `ShellV2Decoder.feed`.

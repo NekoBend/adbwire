@@ -134,11 +134,44 @@ def test_a_packet_that_is_cut_short_waits_in_partial() -> None:
     assert decoder.receiving == "stderr"
 
 
-def test_output_that_was_collected_does_not_keep_the_read() -> None:
+def test_parts_come_with_the_read_that_brings_them_and_events_at_the_end() -> None:
+    data = packet(OUT, b"abcdef")
+    parts, events, partial = [], [], bytearray()
+    for_parts, for_events = ShellV2Decoder(), ShellV2Decoder()
+    seen = []
+    for piece in (data[:3], data[3:7], data[7:9], data[9:]):
+        collect_parts(for_parts, piece, parts)
+        collect_events(for_events, piece, partial, events)
+        seen.append(([payload for _, payload in parts], len(events), bytes(partial)))
+    assert seen == [
+        ([], 0, b""),
+        ([b"ab"], 0, b"ab"),
+        ([b"ab", b"cd"], 0, b"abcd"),
+        ([b"ab", b"cd", b"ef"], 1, b""),
+    ]
+    assert events == [("stdout", b"abcdef")]
+
+
+@pytest.mark.parametrize("cut", [7, 8])  # inside the packet, and behind it
+def test_output_that_was_collected_does_not_keep_the_read(cut: int) -> None:
     data = packet(OUT, b"abc")
-    for collected in ([], deque()):
-        collect_parts(ShellV2Decoder(), data, collected)
-        assert [type(payload) for _, payload in collected] == [bytes]
+    parts, events, partial = deque(), [], bytearray()
+    for_parts, for_events = ShellV2Decoder(), ShellV2Decoder()
+    for piece in (data[:cut], data[cut:]):
+        collect_parts(for_parts, piece, parts)
+        collect_events(for_events, piece, partial, events)
+    assert {type(payload) for _, payload in (*parts, *events)} == {bytes}
+
+
+@pytest.mark.parametrize(
+    "data", [b"", packet(OUT, b"")[:3], packet(9, b"ab")[:6], packet(EXIT, b"ab")[:6]]
+)
+def test_an_end_outside_of_an_output_packet_leaves_nothing_behind(data: bytes) -> None:
+    decoder, partial, events = ShellV2Decoder(), bytearray(), []
+    whole = packet(OUT, b"whole")
+    assert collect_events(decoder, whole + data, partial, events) == (None, None)
+    assert (events, partial) == ([("stdout", b"whole")], b"")
+    assert decoder.receiving is None
 
 
 @pytest.mark.parametrize("status", [0, 1, 127, 255])
@@ -147,12 +180,13 @@ def test_the_exit_status_is_one_byte(status: int) -> None:
     assert decoder.feed(packet(EXIT, bytes([status]))) == ([], status, None)
 
 
-def test_a_longer_exit_packet_gives_its_first_byte_once_it_is_whole() -> None:
+@pytest.mark.parametrize("first", [0, 5])
+def test_a_longer_exit_packet_gives_its_first_byte_once_it_is_whole(first: int) -> None:
     decoder = ShellV2Decoder()
-    data = packet(EXIT, b"\x05\x06\x07")
+    data = packet(EXIT, bytes([first, 6, 7]))
     assert decoder.feed(data[:6]) == ([], None, None)
     assert decoder.feed(data[6:7]) == ([], None, None)
-    assert decoder.feed(data[7:]) == ([], 5, None)
+    assert decoder.feed(data[7:]) == ([], first, None)
 
 
 def check_after_exit(error: AdbError | None) -> None:
@@ -213,6 +247,11 @@ def test_a_bad_length_ends_the_decoding_and_keeps_the_output_before_it(
         assert events == [("stdout", b"before")]
         assert decoder.receiving is None
         check_after_exit(decoder.feed(b"more")[2])
+    parts = []
+    _, error = collect_parts(ShellV2Decoder(), before + header + b"rest", parts)
+    assert parts == [("stdout", b"before")]
+    assert error is not None
+    assert error.details == details
 
 
 def test_the_longest_packet_is_accepted() -> None:
@@ -220,9 +259,9 @@ def test_the_longest_packet_is_accepted() -> None:
     header = struct.pack("<BI", OUT, MAX_SHELL_PACKET)
     assert decoder.feed(header) == ([], None, None)
     assert decoder.receiving == "stdout"
-    chunk = bytes(1024 * 1024)
-    ends = [decoder.feed(chunk)[0][0][2] for _ in range(16)]
-    assert ends == [False] * 15 + [True]
+    chunk = bytes(range(256)) * 4096
+    for left in reversed(range(16)):
+        assert decoder.feed(chunk) == ([("stdout", chunk, left == 0)], None, None)
 
 
 def test_the_request_and_the_constants() -> None:

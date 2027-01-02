@@ -139,8 +139,12 @@ def run(serial, command):
     return status, events
 ```
 
-`events` is a list such as `[("stdout", b"..."), ("stderr", b"...")]`. A status of `None`
-means that the connection ended before the command did.
+`events` is a list such as `[("stdout", b"..."), ("stderr", b"...")]`.
+
+**A status of `None` means that it is not known.** The connection ended before the status
+came. The command can have run to its end all the same, so do not repeat it blindly. The
+example then leaves out the output of a packet that was cut: it is in `partial`, and
+`decoder.receiving` says which output it is.
 
 | Name | What it does |
 | --- | --- |
@@ -156,6 +160,8 @@ means that the connection ended before the command did.
   it. `details["reason"]` is `"empty_exit_packet"`, `"packet_too_long"` or
   `"data_after_exit"`.
 - `"data_after_exit"` can come together with an exit status. The status is valid.
+- `feed()` gives views of the bytes that it got. Keeping a small one keeps the whole read;
+  `collect_events()` and `collect_parts()` copy.
 - Nothing limits the whole output. Count it yourself when a command can print without end.
 - `"data_after_exit"` comes also for each further read, so stop reading at a status or an
   error.

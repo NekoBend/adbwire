@@ -57,6 +57,9 @@ def test_the_changelog_and_the_install_command_name_a_release():
     assert f"Without `@v{newest}`" in readme
     page = f"https://github.com/NekoBend/adbwire/releases/tag/v{newest}"
     lines = changelog.splitlines()
+    assert lines.count("## [Unreleased]") == 1
+    assert sum(line.startswith("[Unreleased]:") for line in lines) == 1
+    assert len(releases) == len(set(releases))
     assert f"[{newest}]: {page}" in lines
     since = f"https://github.com/NekoBend/adbwire/compare/v{newest}...main"
     assert f"[Unreleased]: {since}" in lines

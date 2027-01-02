@@ -5,9 +5,11 @@ asyncio. Nothing here opens a socket or waits; `adbwire.adb` follows the same
 rules.
 
 A request is its length as four hexadecimal digits and then its text in UTF-8.
-The server answers ``OKAY``, or ``FAIL`` and a text. That text, and the answer
-to a ``host:`` request, come as a length of four hexadecimal digits and then
-that many bytes.
+The server answers ``OKAY``, or ``FAIL`` and a text. That text comes as a
+length of four hexadecimal digits and then that many bytes, and so do the
+device list and the features of a device after their ``OKAY``. After the
+``OKAY`` to `transport_request` nothing follows: the server waits for the next
+request.
 """
 
 from __future__ import annotations
@@ -113,14 +115,22 @@ def refusal(request: str, message: str, serial: str | None = None) -> AdbwireErr
     """Return the error for a `request` that the server answered with ``FAIL``.
 
     `message` is the text of the FAIL. The error has it, unchanged, as
-    ``details["message"]``. Pass `serial` when the request names a device: a
-    text that says so then gives `DeviceNotFoundError`,
+    ``details["message"]``. Pass `serial` when the request selects or names a
+    device: a text that says so then gives `DeviceNotFoundError`,
     `DeviceUnauthorizedError` or `DeviceOfflineError`. Every other text, and
     each one without `serial`, gives `AdbError`.
 
     The kind is read from the words of `message`, for adb has no code for it.
+    Leave `serial` out for a service on a device that is selected already: its
+    "file not found" would read as a missing device.
+
+    Raises:
+        TypeError: An argument is not a string (`serial` may be None).
     """
+    request = _plain_text(request, "request")
+    message = _plain_text(message, "message")
     if serial is not None:
+        serial = _plain_text(serial, "serial")
         lowered = message.lower()
         details = {"serial": serial, "message": message}
         if "not found" in lowered or "no device" in lowered:
@@ -160,7 +170,8 @@ def features_request(serial: str) -> str:
 def parse_features(raw: bytes) -> frozenset[str]:
     """Read the answer to `features_request`, such as ``b"cmd,shell_v2"``.
 
-    Pass only the list: the bytes after ``OKAY`` and the length.
+    Pass only the list: the bytes after ``OKAY`` and the length. Empty names
+    are left out, and bytes that are not UTF-8 become U+FFFD.
     """
     names = raw.decode("utf-8", "replace").strip().split(",")
     return frozenset(name for name in names if name)

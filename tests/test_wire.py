@@ -33,7 +33,17 @@ class Loud(str):
     def __str__(self) -> str:
         return "other"
 
-    __format__ = None  # an f-string would fail
+    def __repr__(self) -> str:
+        return "other"
+
+    def __format__(self, spec: str) -> str:
+        return "other"
+
+    def lower(self) -> str:
+        return "other"
+
+    def encode(self, *_args: str, **_named: str) -> bytes:
+        return b"other"
 
 
 @pytest.mark.parametrize(
@@ -96,64 +106,87 @@ def test_any_other_status_is_an_error(raw: bytes) -> None:
     assert caught.value.details == {"reason": "invalid_status", "status": raw.hex()}
 
 
+NOT_FOUND = "device 'LAB' not found"
+OFFLINE = "device 'LAB' is offline"
+UNAUTHORIZED = "device 'LAB' is unauthorized"
+# (text of the FAIL, class of the error, its message)
 REFUSALS = [
-    ("device 'LAB' not found", DeviceNotFoundError),
-    ("no devices/emulators found", DeviceNotFoundError),
-    ("no device with transport id '7'", DeviceNotFoundError),
-    ("device offline", DeviceOfflineError),
-    ("device offline (transport offline)", DeviceOfflineError),
+    ("device 'LAB' not found", DeviceNotFoundError, NOT_FOUND),
+    ("no devices/emulators found", DeviceNotFoundError, NOT_FOUND),
+    ("no device with transport id '7'", DeviceNotFoundError, NOT_FOUND),
+    ("device offline", DeviceOfflineError, OFFLINE),
+    ("device offline (transport offline)", DeviceOfflineError, OFFLINE),
     (
         "device unauthorized.\nThis adb server's $ADB_VENDOR_KEYS is not set",
         DeviceUnauthorizedError,
+        UNAUTHORIZED,
     ),
     # The serial in the text may hold another of the words.
-    ("device 'offline-unauthorized' not found", DeviceNotFoundError),
-    ("device still authorizing", AdbError),
-    ("device still connecting", AdbError),
-    ("more than one device/emulator", AdbError),
-    ("closed", AdbError),
-    ("", AdbError),
+    ("device 'offline-unauthorized' not found", DeviceNotFoundError, NOT_FOUND),
+    *(
+        (text, AdbError, f"adb server refused the request: {text}")
+        for text in (
+            "device still authorizing",
+            "device still connecting",
+            "more than one device/emulator",
+            "closed",
+            "",
+        )
+    ),
 ]
 
 
-@pytest.mark.parametrize(("message", "kind"), REFUSALS)
-def test_the_kind_of_a_refusal(message: str, kind: type[AdbwireError]) -> None:
-    error = refusal("host:transport:LAB", message, "LAB")
-    assert type(error) is kind
-    assert error.details["message"] == message
+def details_of(text: str, kind: type[AdbwireError]) -> dict[str, object]:
     if kind is AdbError:
-        assert error.details["request"] == "host:transport:LAB"
-    else:
-        assert error.details["serial"] == "LAB"
+        return {"request": "host:transport:LAB", "message": text}
+    return {"serial": "LAB", "message": text}
 
 
-@pytest.mark.parametrize("message", [message for message, _ in REFUSALS])
-def test_a_refusal_without_a_serial_names_no_device(message: str) -> None:
-    error = refusal("host:version", message)
-    assert type(error) is AdbError
-    assert error.details == {"request": "host:version", "message": message}
-
-
-@pytest.mark.parametrize(("message", "kind"), REFUSALS)
-def test_the_client_reads_a_refusal_the_same_way(
-    fake_adb, message: str, kind: type[AdbwireError]
+@pytest.mark.parametrize(("text", "kind", "message"), REFUSALS)
+def test_the_error_of_a_refusal(
+    text: str, kind: type[AdbwireError], message: str
 ) -> None:
-    fake_adb.fail_request(transport_request("LAB"), message)
+    error = refusal("host:transport:LAB", text, "LAB")
+    assert (type(error), str(error)) == (kind, message)
+    assert error.details == details_of(text, kind)
+
+
+@pytest.mark.parametrize(("text", "kind", "message"), REFUSALS)
+def test_the_client_raises_the_same_error(
+    fake_adb, text: str, kind: type[AdbwireError], message: str
+) -> None:
+    fake_adb.fail_request("host:transport:LAB", text)
     client = AdbClient(ServerAddress("127.0.0.1", fake_adb.port), start_server=False)
     with pytest.raises(AdbwireError) as caught:
         client.shell("LAB", "true")
-    expected = refusal(transport_request("LAB"), message, "LAB")
-    assert type(caught.value) is kind
-    assert (str(caught.value), caught.value.details) == (
-        str(expected),
-        expected.details,
-    )
+    assert (type(caught.value), str(caught.value)) == (kind, message)
+    assert caught.value.details == details_of(text, kind)
+
+
+@pytest.mark.parametrize("text", [text for text, _, _ in REFUSALS])
+def test_a_refusal_without_a_serial_names_no_device(text: str) -> None:
+    error = refusal("host:version", text)
+    assert type(error) is AdbError
+    assert error.details == {"request": "host:version", "message": text}
 
 
 def test_control_characters_of_a_refusal_are_escaped_in_the_message_only() -> None:
     error = refusal("host:x", "a\x1b[2Jb")
-    assert "\x1b" not in str(error)
+    assert str(error) == "adb server refused the request: a\\x1b[2Jb"
     assert error.details["message"] == "a\x1b[2Jb"
+
+
+@pytest.mark.parametrize("values", [(7, "x", "s"), ("x", b"x", "s"), ("x", "x", 7)])
+def test_a_refusal_takes_only_strings(values) -> None:
+    with pytest.raises(TypeError, match="must be a string"):
+        refusal(*values)
+
+
+def test_a_refusal_takes_a_subclass_of_str_for_what_it_is() -> None:
+    error = refusal(Loud("host:x"), Loud("device offline"), Loud("LAB"))
+    assert (type(error), str(error)) == (DeviceOfflineError, OFFLINE)
+    assert error.details == {"serial": "LAB", "message": "device offline"}
+    assert {type(value) for value in error.details.values()} == {str}
 
 
 def test_the_requests() -> None:
@@ -176,6 +209,7 @@ def test_the_requests() -> None:
 )
 def test_the_features_of_a_device(raw: bytes, features: set[str]) -> None:
     assert parse_features(raw) == features
+    assert type(parse_features(raw)) is frozenset
 
 
 def test_an_answer_read_with_these_rules_alone() -> None:

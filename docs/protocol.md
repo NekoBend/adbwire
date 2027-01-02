@@ -25,19 +25,31 @@ from adbwire.wire import (
     refusal,
 )
 
-with socket.create_connection(("127.0.0.1", 5037), timeout=10) as sock:
-    answer = sock.makefile("rb")
+
+def read_exact(answer, size):
+    data = answer.read(size)
+    if len(data) < size:
+        raise EOFError("the connection ended early")
+    return data
+
+
+with (
+    socket.create_connection(("127.0.0.1", 5037), timeout=10) as sock,
+    sock.makefile("rb") as answer,
+):
     sock.sendall(encode_request(DEVICES_REQUEST))
-    okay = parse_status(answer.read(4))
-    text = answer.read(parse_length(answer.read(4)))
-    if not okay:
-        raise refusal(DEVICES_REQUEST, text.decode("utf-8", "replace"))
-    for info in parse_devices(text):
-        print(info.serial, info.state)
+    okay = parse_status(read_exact(answer, 4))
+    text = read_exact(answer, parse_length(read_exact(answer, 4)))
+
+if not okay:
+    raise refusal(DEVICES_REQUEST, text.decode("utf-8", "replace"))
+for info in parse_devices(text):
+    print(ascii(info.serial), ascii(info.state))
 ```
 
-A connection can end early, and a read then gives fewer bytes than asked for.
-Check the length of the last one yourself.
+- A connection can end early. Without the check in `read_exact()` a cut list would read
+  as a shorter one.
+- A serial or a state can hold control characters, so the example escapes them.
 
 ## What is there
 
@@ -61,17 +73,24 @@ After `transport_request()` nothing follows the `OKAY`.
 | a status that is neither `OKAY` nor `FAIL` | `AdbError`, `details["reason"]` is `"invalid_status"` |
 | a length that is not four hexadecimal digits | `AdbError`, `details["reason"]` is `"invalid_length"` |
 | a request over 65535 bytes, or one that cannot be written as UTF-8 | `ValueError` |
-| a request or a serial that is not a `str` | `TypeError` |
+| a request, a serial or the text for `refusal()` that is not a `str` | `TypeError` |
 
 `refusal()` returns an error and does not raise it. With a serial it returns
 `DeviceNotFoundError`, `DeviceOfflineError` or `DeviceUnauthorizedError` when the text
 says so, else `AdbError`. The text is in `details["message"]`, unchanged.
 
 adb has no code for the kind of a refusal. It is read from words such as "not found",
-so an unusual text can give another kind than you expect.
+so an unusual text can give another kind than you expect. Pass the serial for a request
+that selects or names a device, and leave it out for a service on a device that is
+selected already: its "file not found" would read as a missing device.
 
 ## What is not checked
 
 A serial goes into a request as it is, also when it is empty or holds control
-characters. Take it from the device list, and
-[not from a device whose serial is not exact](devices.md#serials-that-cannot-be-trusted).
+characters. Take it from the device list, but not
+
+- the text `(no serial number)`, which stands for a device without one;
+- a serial whose `serial_exact` is
+  [`False`](devices.md#serials-that-cannot-be-trusted).
+
+The limit of 65535 bytes is checked by `encode_request()`, for the whole request.

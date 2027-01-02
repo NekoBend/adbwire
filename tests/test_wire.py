@@ -187,6 +187,21 @@ def test_a_refusal_takes_a_subclass_of_str_for_what_it_is() -> None:
     assert (type(error), str(error)) == (DeviceOfflineError, OFFLINE)
     assert error.details == {"serial": "LAB", "message": "device offline"}
     assert {type(value) for value in error.details.values()} == {str}
+    error = refusal(Loud("host:x"), Loud("closed"))
+    assert str(error) == "adb server refused the request: closed"
+    assert error.details == {"request": "host:x", "message": "closed"}
+    assert {type(value) for value in error.details.values()} == {str}
+
+
+def test_only_the_choice_of_the_device_can_say_that_it_is_missing(fake_adb) -> None:
+    fake_adb.add_device("LAB")
+    client = AdbClient(ServerAddress("127.0.0.1", fake_adb.port), start_server=False)
+    fake_adb.fail_request("shell:true", "file not found")
+    with pytest.raises(AdbError):
+        client.shell("LAB", "true")
+    fake_adb.fail_request("host:transport:LAB", "file not found")
+    with pytest.raises(DeviceNotFoundError):
+        client.shell("LAB", "true")
 
 
 def test_the_requests() -> None:

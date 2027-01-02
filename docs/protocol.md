@@ -73,7 +73,7 @@ After `transport_request()` nothing follows the `OKAY`.
 | a status that is neither `OKAY` nor `FAIL` | `AdbError`, `details["reason"]` is `"invalid_status"` |
 | a length that is not four hexadecimal digits | `AdbError`, `details["reason"]` is `"invalid_length"` |
 | a request over 65535 bytes, or one that cannot be written as UTF-8 | `ValueError` |
-| a request, a serial or the text for `refusal()` that is not a `str` | `TypeError` |
+| a request, a serial (`None` is fine in `refusal()`) or the text for `refusal()` that is not a `str` | `TypeError` |
 
 `refusal()` returns an error and does not raise it. With a serial it returns
 `DeviceNotFoundError`, `DeviceOfflineError` or `DeviceUnauthorizedError` when the text

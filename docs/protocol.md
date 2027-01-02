@@ -83,7 +83,8 @@ After `transport_request()` nothing follows the `OKAY`.
 says so, else `AdbError`. The text is in `details["message"]`, unchanged.
 
 adb has no code for the kind of a refusal. It is read from how the text begins. Upper
-and lower case count as the same there, and so do one space and several:
+and lower case count as the same there, and several spaces behind the word `device` as
+one:
 
 | The text begins with | Error |
 | --- | --- |

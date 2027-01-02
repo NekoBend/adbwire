@@ -91,7 +91,7 @@ def test_a_length_is_four_hexadecimal_digits(raw: bytes, length: int) -> None:
 def test_any_other_length_is_an_error(raw: bytes) -> None:
     with pytest.raises(AdbError, match="invalid length") as caught:
         parse_length(raw)
-    assert caught.value.details == {"reason": "invalid_length", "length": raw.hex()}
+    assert caught.value.details == {"reason": "invalid_length", "raw": raw.hex()}
 
 
 def test_the_two_statuses() -> None:
@@ -103,7 +103,7 @@ def test_the_two_statuses() -> None:
 def test_any_other_status_is_an_error(raw: bytes) -> None:
     with pytest.raises(AdbError, match="unknown status") as caught:
         parse_status(raw)
-    assert caught.value.details == {"reason": "invalid_status", "status": raw.hex()}
+    assert caught.value.details == {"reason": "invalid_status", "raw": raw.hex()}
 
 
 NOT_FOUND = "device 'LAB' not found"

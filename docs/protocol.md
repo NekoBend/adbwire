@@ -72,8 +72,8 @@ After `transport_request()` nothing follows the `OKAY`.
 
 | Case | Error |
 | --- | --- |
-| a status that is neither `OKAY` nor `FAIL` | `AdbError`, `details["reason"]` is `"invalid_status"` |
-| a length that is not four hexadecimal digits | `AdbError`, `details["reason"]` is `"invalid_length"` |
+| a status that is neither `OKAY` nor `FAIL` | `AdbError`, `details["reason"]` is `"invalid_status"`, `details["raw"]` has the bytes in hexadecimal |
+| a length that is not four hexadecimal digits | `AdbError`, `details["reason"]` is `"invalid_length"`, `details["raw"]` as above |
 | a request over 65535 bytes, or one that cannot be written as UTF-8 | `ValueError` |
 | a request, a serial (`None` is fine in `refusal()`) or the text for `refusal()` that is not a `str` | `TypeError` |
 

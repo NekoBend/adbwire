@@ -88,12 +88,12 @@ def parse_length(raw: bytes) -> int:
 
     Raises:
         AdbError: `raw` is anything else. ``details`` has ``reason``
-            ``"invalid_length"`` and the bytes, in hexadecimal, as ``length``.
+            ``"invalid_length"`` and the bytes, in hexadecimal, as ``raw``.
     """
     length = _parse_hex4(raw)
     if length is None:
         msg = "adb server sent an invalid length"
-        raise AdbError(msg, details={"reason": "invalid_length", "length": raw.hex()})
+        raise AdbError(msg, details={"reason": "invalid_length", "raw": raw.hex()})
     return length
 
 
@@ -102,12 +102,12 @@ def parse_status(raw: bytes) -> bool:
 
     Raises:
         AdbError: `raw` is anything else. ``details`` has ``reason``
-            ``"invalid_status"`` and the bytes, in hexadecimal, as ``status``.
+            ``"invalid_status"`` and the bytes, in hexadecimal, as ``raw``.
     """
     okay = _is_okay(raw)
     if okay is None:
         msg = "adb server sent an unknown status"
-        raise AdbError(msg, details={"reason": "invalid_status", "status": raw.hex()})
+        raise AdbError(msg, details={"reason": "invalid_status", "raw": raw.hex()})
     return okay
 
 

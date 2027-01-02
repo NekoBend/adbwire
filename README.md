@@ -5,8 +5,8 @@
 Talk to the adb server (Android Debug Bridge) from Python: list devices, run
 commands, push files.
 
-With an adb server running, one device ready and `ANDROID_SERIAL` not set, the
-model name of that device:
+With an adb server running, one device ready that has a serial number, and
+`ANDROID_SERIAL` not set, the model name of that device:
 
 ```python
 from adbwire.adb import AdbClient, resolve_server_address
@@ -136,6 +136,7 @@ except AdbwireError as error:
 | [devices.md](docs/devices.md) | listing and choosing devices, serials |
 | [requests.md](docs/requests.md) | time limits, pushed files, errors, checks of arguments |
 | [pinning.md](docs/pinning.md) | keeping a device object on one device |
+| [protocol.md](docs/protocol.md) | talking to the adb server in your own way |
 | [CHANGELOG.md](CHANGELOG.md) | what changes |
 
 ## Questions and contributions

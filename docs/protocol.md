@@ -175,5 +175,5 @@ example then leaves out the output of a packet that was cut: it is in `partial`,
 - `feed()` gives views of the bytes that it got. Keeping a small one keeps the whole read;
   `collect_events()` and `collect_parts()` copy.
 - Nothing limits the whole output. Count it yourself when a command can print without end.
-- `"data_after_exit"` comes also for each further read, so stop reading at a status or an
+- `"data_after_exit"` comes also for each further read that is not empty, so stop reading at a status or an
   error.
